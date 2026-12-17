@@ -212,11 +212,16 @@ class TokenHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        # close (not keep-alive): the SSE body has no Content-Length, so a kept-alive
+        # connection leaves non-browser clients (curl, urllib, the iMessage bridge)
+        # blocking until THEIR timeout even though the reply already arrived. The web UI
+        # never noticed because it stops reading at the `done` event.
+        self.send_header("Connection", "close")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         try:
-            for ev in chat_backend.run_chat(data.get("messages", []), data.get("persona")):
+            for ev in chat_backend.run_chat(data.get("messages", []), data.get("persona"),
+                                            data.get("origin", "")):
                 self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -228,6 +233,8 @@ class TokenHandler(BaseHTTPRequestHandler):
                 self.wfile.flush()
             except Exception:
                 pass
+        finally:
+            self.close_connection = True     # end the stream so clients stop waiting
 
     # ---- speaker enrollment for ambient mode ----
     def _handle_enroll(self):
@@ -387,6 +394,13 @@ def _reexec_on_hup(signum, frame):
     launchd watchdog produces a process whose LAN unicast is silently denied (EHOSTUNREACH),
     which breaks every local-device tool in chat (WiZ, Roomba, TV). Re-exec keeps the
     original, permission-holding lineage alive across config reloads."""
+    # execv otherwise carries the old model IDs added by load_dotenv into
+    # the new process, masking config edits even after an explicit reload.
+    from dotenv import dotenv_values
+    values = dotenv_values(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
+    for name in ("LLM_MODEL", "OPENCODE_MODEL"):
+        if name in values:
+            os.environ.pop(name, None)
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
@@ -395,6 +409,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGHUP, _reexec_on_hup)
     server = ThreadingHTTPServer(("0.0.0.0", 8790), TokenHandler)
     print(f"Token + chat server listening on 0.0.0.0:8790")
+    print(f"Chat model: {chat_backend.LLM_MODEL}", flush=True)
     print(f"  LIVEKIT_URL={LIVEKIT_URL}")
     try:
         import speaker_id

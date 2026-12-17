@@ -131,16 +131,33 @@ extra software; the venv already includes `mlx_lm`:
 bash scripts/serve_mlx.sh mlx-community/Qwen3-8B-4bit   # or a local model path
 ```
 
-The reference deployment uses this pattern. It runs
-[**0G-AI/0GM-1.0-35B-A3B-0427**](https://huggingface.co/0G-AI/0GM-1.0-35B-A3B-0427), an
-apache-2.0 MoE finetune of Qwen3.6-35B-A3B (~3B active params) with strong tool calling.
-The agent prompts and latency tuning target that model. The 4-bit conversion is about 18 GB
-on disk. Convert once, then serve:
+The reference deployment uses [Qwen4 35B-A3B, 4-bit MLX text](https://huggingface.co/mlx-community/Qwen4-35B-A3B-4bit-text)
+for chat, local summaries, overnight planning and OpenCode jobs. It uses a single
+MLX service so these workloads share the same weights. The tested runtime is MLX
+0.32.5 with mlx-lm [revision 7b35ab5](https://github.com/ml-explore/mlx-lm/commit/7b35ab57159442082a64f0a8282ea61b4940cd17).
+
+For this runtime, apply `scripts/mlx-lm-release.patch` to the pinned mlx-lm
+source tree before installing it in a separate Python environment. The patch
+releases the previous model before a new load. Run the following in that
+environment on the 64 GB reference Mac with the weights already downloaded.
 
 ```bash
-.venv/bin/python -m mlx_lm convert --hf-path 0G-AI/0GM-1.0-35B-A3B-0427 -q --mlx-path ~/models/0gm-4bit
-bash scripts/serve_mlx.sh ~/models/0gm-4bit
+python scripts/serve_shared.py --model "$HOME/models/qwen4-35b-a3b-4bit" \
+  --host 127.0.0.1 --port 8081 --max-tokens 32768 --prompt-cache-size 4 \
+  --prompt-cache-bytes 3221225472 --prefill-step-size 1024 \
+  --prompt-concurrency 1 --decode-concurrency 4
 ```
+
+The launcher maps legacy 0GM requests to Qwen4 and exits on generation
+thread failure so the service supervisor can restart it. Keep this listener
+on loopback. The reference deployment uses an authenticated proxy on port 8080.
+
+Set `LLM_MODEL` to the served model path. Register the same path in OpenCode's
+local provider and set `OPENCODE_MODEL` to its provider/model ID. An absolute
+model path under the provider `mlx-local` starts with `mlx-local//`.
+To check the configured local chat model on port 8081 without dispatching any
+actions, run `.venv/bin/python dev/chat_regression.py chat /tmp/chat-check.jsonl`
+with a fresh output path. The fixtures assume the reference home's integrations.
 
 To override the model for voice only, set `VOICE_LLM_MODEL` and `VOICE_LLM_URL`. If you expose
 the server past localhost, put a bearer-auth proxy in front of it.
@@ -172,6 +189,11 @@ its own `_ENABLED` flag:
 ```bash
 .venv/bin/python agent/onboard.py <opencode|wiz|nest|tesla|ring|tv|petlibro|roomba>
 ```
+
+On macOS you can also text the assistant from your phone — set `IMESSAGE_ALLOW` in `agent/.env.local`. It carries the same tools as voice, so the allowlist is the
+security boundary; see [ONBOARDING.md](ONBOARDING.md#imessage-macos-only-optional) for the two
+macOS permissions it needs and the Send & Receive setting that keeps replies from appearing as
+your own messages.
 
 See **[ONBOARDING.md](ONBOARDING.md)** for the needs of each integration (accounts, LAN
 discovery, OAuth flows) and how to disable one. On Docker, add the same vars to `.env`. Restart

@@ -13,6 +13,8 @@ import re
 import time
 
 from ring_doorbell import Auth, Ring
+from ring_doorbell.exceptions import AuthenticationError
+from dotenv import dotenv_values
 
 _ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
 _UA = "kronik-voice-agent/1.0"
@@ -54,17 +56,24 @@ async def _session() -> Ring:
     global _ring, _auth, _last_update
     async with _lock:
         if _ring is None:
-            raw = os.environ.get("RING_TOKEN_JSON")
+            # The interactive sign-in runs in another process. Read its new token
+            # when creating a session, even if this worker predates the sign-in.
+            raw = dotenv_values(_ENV).get("RING_TOKEN_JSON") or os.environ.get("RING_TOKEN_JSON")
             if not raw:
                 raise RuntimeError("Ring not linked — run: .venv/bin/python agent/ring_auth.py")
             _auth = Auth(_UA, json.loads(raw), _token_updater)
             _ring = Ring(_auth)
-            await _ring.async_create_session()
-            await _ring.async_update_data()
-            _last_update = time.time()
-        elif time.time() - _last_update > _UPDATE_TTL:
-            await _ring.async_update_data()
-            _last_update = time.time()
+        try:
+            if _ring.session is None:
+                await _ring.async_create_session()
+            if time.time() - _last_update > _UPDATE_TTL:
+                await _ring.async_update_data()
+                _last_update = time.time()
+        except AuthenticationError:
+            await _auth.async_close()
+            _ring = _auth = None
+            _last_update = 0.0
+            raise
         return _ring
 
 

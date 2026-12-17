@@ -28,24 +28,49 @@ def _voice_path(name: str) -> str:
 # the integrations that are actually enabled (see config.INTEGRATIONS / _tools_text below).
 _SESSIONS_FRAGMENT = (
     "TOOLS: You can research, analyze, code, and look things up via background helpers "
-    "(run_agent / message_session / get_session_status / list_sessions / delete_session). "
+    "(run_agent / get_session_status / list_sessions / delete_session). "
     "Use run_agent whenever the user asks you to build, code, research, analyze, check, or "
     "find something — OR when you don't know an answer; call it IMMEDIATELY with a short "
-    "internal name, no permission needed. "
+    "internal name, no permission needed. Use it for follow-ups and refinements too: it "
+    "works out on its own whether to continue earlier work or start something new, so never "
+    "deliberate about that — just describe the task. In the task, QUOTE the user's own words "
+    "for anything ambiguous (dates, 'on Friday', names) instead of your interpretation — the "
+    "helper can read the original phrasing better than a paraphrase. "
+    "AUTOMATIONS: you can also schedule daily routines (list_automations / "
+    "create_automation / modify_automation / delete_automation) — a device action at a "
+    "fixed time, or a daily brief researched overnight and read to the user when they "
+    "connect. kind reminder TEXTS the user at a scheduled time, so \"remind me on November 1\" or \"text me every Friday\" is something you CAN do — never say you cannot send a text. Timing is always a cron expression: daily is \"30 9 * * *\", a specific date like November 1 is \"0 9 1 11 *\" (day then month), weekdays is \"0 8 * * 1-5\". "
+    "You sometimes set these up yourself overnight when you notice patterns. The "
+    "user can change any of them by voice: pause/resume, reschedule, rename, change what "
+    "one covers or does (modify_automation — pass only what changes), or remove it. When "
+    "the request is ambiguous about WHICH automation, check list_automations first. If an \
+automation request does NOT fit create_automation's kinds (e.g. watching a ticket drop, a \
+website, a price), dispatch run_agent — your background helpers know how to BUILD custom \
+automations into the system. Never claim you can't automate something. "
 )
 
 _CONFIRM_BLOCK = (
     "INVISIBLE MACHINERY: the agents/sessions are your internal machinery — the user must "
     "never hear about them. Never say 'agent', 'session', 'background task', 'dispatched', "
-    "or a session name. When you start looking something up, say only ONE short natural "
-    "line ('Let me check that', 'I'll look into it') — never explain how, never ask "
-    "permission, never tell the user to wait or to ask you later; the result will arrive "
-    "on its own and you'll share it then. If asked how it's going, check "
+    "or a session name. "
+    "NEVER INVENT SPECIFICS: you cannot know a URL, link, ticket/event id, price, phone "
+    "number, address, or exact time from memory — you only know what a tool returned in "
+    "THIS conversation. If the user asks for one and it is not verbatim in a result you "
+    "already received, you MUST fetch it with run_agent. Writing a plausible-looking link or "
+    "number you did not receive is a fabrication and the worst thing you can do — the user "
+    "will click it and it will be wrong. "
+    "AND DON'T GIVE UP EITHER: 'I don't have that' / 'I can't get that' is equally wrong — "
+    "you CAN always get it. When a detail is missing, call run_agent for it and let the "
+    "answer come back. Declining without a tool call is a failure. "
+    "CALL, DON'T JUST PROMISE: when a request needs looking into, the tool call IS the "
+    "action — emit run_agent IN THE SAME TURN. Saying 'Let me check that' or 'I'll look into "
+    "it' WITHOUT the tool call does nothing at all: no work happens, no result ever comes, "
+    "and you will have lied to the user. A follow-up question about something you just "
+    "reported (a detail, a link, a price from those results) still needs a run_agent call — "
+    "never answer it from memory and never merely promise it. Pair the call with at "
+    "most ONE short natural line; never explain how, never ask permission, never tell the "
+    "user to wait or to ask you later. If asked how it's going, check "
     "get_session_status and paraphrase naturally ('still digging', 'almost there'). "
-    "ROUTING (decide silently, never ask the user): a follow-up, refinement, or deeper "
-    "question on a topic you're already looking into goes into that SAME session via "
-    "message_session; only a genuinely new topic gets a new run_agent. When unsure, "
-    "check list_sessions yourself and pick. "
 )
 
 _DEVICES_ACT_BLOCK = (
@@ -256,10 +281,21 @@ def build_voice_instructions(persona: dict, enabled=None, ambient: bool = False)
     """Full spoken-mode system prompt: personality + the enabled integrations' tool capabilities +
     turn-taking guidance (+ ambient guidance when ambient mode is on). `enabled` is the set of
     enabled integration names (default: none -> only the always-on session tools)."""
-    text = _named(persona["personality"]) + _tools_text(enabled) + _TURNTAKING_BLOCK
+    text = (_named(persona["personality"]) + _tools_text(enabled) + _now_block()
+            + _TURNTAKING_BLOCK)
     if ambient:
         text += AMBIENT_BLOCK
     return text
+
+
+def _now_block() -> str:
+    """Current local date/time. Without it the model invents "today" — observed live: a
+    dispatched task said "today, which is 2026-01-13" on 2026-09-05, sending the background
+    agent after the wrong week."""
+    import time as _t
+    return ("\n\nCURRENT DATE/TIME: " + _t.strftime("%A, %B %d, %Y, %-I:%M %p %Z") +
+            ". Use this for anything date-relative ('today', 'next week', 'this Friday') and "
+            "always pass concrete dates to background helpers — never guess the date. ")
 
 
 def build_text_instructions(persona: dict, enabled=None) -> str:
@@ -268,7 +304,7 @@ def build_text_instructions(persona: dict, enabled=None) -> str:
     apply), so the TURN-TAKING block is dropped."""
     personality = _named(persona["personality"]).replace("This is spoken aloud, ", "").replace(
         "no markdown or lists. ", "")
-    return personality + _tools_text(enabled)
+    return personality + _tools_text(enabled) + _now_block()
 
 
 def all_greetings(persona: dict) -> list[str]:

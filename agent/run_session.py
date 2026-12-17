@@ -6,10 +6,11 @@ import sys, os, re, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session_db as db
 
-# Model for dispatched sessions. Empty -> opencode uses its own configured default. Set
-# OPENCODE_MODEL to override (use the SAME model as the voice agent so the box doesn't load a
-# second 35B model and thrash RAM). --agent local (below) gives them the lean tool-forward prompt.
-MODEL = os.environ.get("OPENCODE_MODEL", "").strip()
+# The detached worker can inherit an old model from a long-lived voice or
+# scheduler process. Read the current job setting when each job starts.
+from dotenv import dotenv_values
+_settings = dotenv_values(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
+MODEL = (_settings.get("OPENCODE_MODEL", os.environ.get("OPENCODE_MODEL")) or "").strip()
 OC = os.path.expanduser("~/.opencode/bin/opencode")
 
 

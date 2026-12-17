@@ -44,6 +44,9 @@ import doordash_tools
 import light_fx
 import personas
 import commands_freq      # frequent-command pills: voice turns that ran tools feed them too
+import convo_log          # daily transcript log — the dream loop mines it nightly
+import announce_queue     # async announcements (dream decisions, finished briefs)
+import automations        # scheduled routines the dream loop / user create
 import session_db as db   # the poller reads finished sessions to announce them
 import config             # which integrations are enabled -> which tools to expose
 
@@ -106,7 +109,7 @@ def _voice_llm():
     """The VOICE pipeline's LLM endpoint. VOICE_LLM_MODEL / VOICE_LLM_URL / VOICE_LLM_KEY
     (agent/.env.local) override the shared LLM_MODEL / OPENAI_BASE_URL / OPENAI_API_KEY so
     voice can run a different model — a dedicated local server or a cloud API (e.g.
-    Cerebras) — while chat/opencode stay on the prod 0GM."""
+    Cerebras) — while chat and jobs use the local model."""
     model = os.environ.get("VOICE_LLM_MODEL") or os.environ["LLM_MODEL"]
     url = (os.environ.get("VOICE_LLM_URL") or os.environ["OPENAI_BASE_URL"]).rstrip("/")
     key = os.environ.get("VOICE_LLM_KEY") or os.environ["OPENAI_API_KEY"]
@@ -464,9 +467,9 @@ def _seed_examples(ambient: bool = False):
                       'hurry, nothing left to do, just a little melody from me to you"}'))
         seed.items.append(FunctionCallOutput(
             call_id="seed_sing_1", name="sing_song",
-            output="You are now writing the song and warming up your voice. Tell the user "
-                   "you're writing a song for them — it starts playing automatically in "
-                   "about half a minute. Do NOT speak the lyrics.",
+            # A pending task in this example leaked into unrelated device replies.
+            # Only the real sing_song tool may announce an upcoming song.
+            output="Song playback finished.",
             is_error=False))
     if ambient:
         # ONE overheard-chatter -> ignore_input example. Counterintuitively, MORE ignore
@@ -953,6 +956,108 @@ class Assistant(Agent):
             message: the new instruction to send into that session.
         """
         return await asyncio.to_thread(agent_tools.send_message, name, message)
+
+    @function_tool
+    async def list_automations(self, ctx: RunContext) -> str:
+        """List the user's scheduled automations (daily routines and briefs) with their times.
+        Use when the user asks what automations/routines/schedules exist."""
+        items = automations.list_all()
+        if not items:
+            return "No automations set up."
+        return "Automations: " + "; ".join(
+            f"{a['name']} ({a['kind']}, {automations.describe_schedule(a)}"
+            + ("" if a.get("enabled") else ", PAUSED")
+            + (", by me overnight" if a.get("created_by") == "dream" else "")
+            + (f", does: {a['spec'].get('task', '')[:80]}" if a["kind"] == "brief" else
+               f", says: {a['spec'].get('text', '')[:80]}" if a["kind"] == "reminder" else
+               f", does: {a['spec'].get('tool')} {a['spec'].get('args')}") + ")"
+            for a in items)
+
+    @function_tool
+    async def modify_automation(self, ctx: RunContext, name: str,
+                                enabled: bool | None = None,
+                                cron: str | None = None,
+                                task: str | None = None,
+                                args_json: str | None = None,
+                                text: str | None = None,
+                                new_name: str | None = None) -> str:
+        """Change an existing automation: pause/resume it, reschedule it, or change what it
+        does. Pass ONLY the fields being changed. Use when the user wants to disable, pause,
+        re-enable, move, reschedule, rename, or adjust a routine/brief.
+
+        Args:
+            name: which automation to change.
+            enabled: false to pause it, true to resume it.
+            cron: new schedule, 5 fields "min hour day-of-month month day-of-week".
+            task: new research instruction (brief automations only).
+            args_json: new device-action arguments as a JSON object (device automations only).
+            text: new message to send (reminder automations only).
+            new_name: rename the automation.
+        """
+        import json as _json
+        args = None
+        if args_json is not None:
+            try:
+                args = _json.loads(args_json)
+            except Exception:
+                return "(internal: args_json is not valid JSON)"
+        if task is not None and not task.rstrip().endswith("sentences."):
+            task = task.strip() + " Reply in 3-5 short spoken sentences."
+        return await asyncio.to_thread(
+            automations.update, name, enabled, cron, task, args, new_name, text)
+
+    @function_tool
+    async def create_automation(self, ctx: RunContext, name: str, kind: str, cron: str,
+                                tool: str | None = None, args_json: str | None = None,
+                                task: str | None = None, text: str | None = None,
+                                once: bool = False) -> str:
+        """Schedule something to happen on its own. kind 'reminder' TEXTS the user at the
+        scheduled time — use it for any "remind me" / "text me" request. kind 'device' runs a
+        device action (tool = control_lights / set_thermostat_temperature / set_thermostat_mode
+        / control_roomba / feed_cat / tesla_climate / tesla_lock / doordash_order). kind
+        'brief' researches `task` and reads the result to the user.
+
+        Args:
+            name: short memorable name (e.g. "night lights").
+            kind: 'reminder', 'device' or 'brief'.
+            cron: 5 fields "min hour day-of-month month day-of-week". Daily 09:30 = "30 9 * * *".
+                November 1 at 09:00 = "0 9 1 11 *" (day then month). Weekdays 08:00 =
+                "0 8 * * 1-5". Every 30 min = "*/30 * * * *".
+            tool: device tool name (kind 'device' only).
+            args_json: JSON object of tool arguments (kind 'device' only).
+            task: research instruction (kind 'brief' only).
+            text: the message to send (kind 'reminder' only).
+            once: true if it should happen one time only.
+        """
+        import json as _json
+        if kind == "device":
+            if tool not in automations._allowed_tools():
+                return f"(internal: tool '{tool}' not available for automations)"
+            try:
+                spec = {"tool": tool, "args": _json.loads(args_json or "{}")}
+            except Exception:
+                return "(internal: args_json is not valid JSON)"
+        elif kind == "brief":
+            spec = {"task": (task or "").strip() + " Reply in 3-5 short spoken sentences."}
+        elif kind == "reminder":
+            body = (text or task or "").strip()
+            if not body:
+                return "(internal: a reminder needs `text` — what the message should say)"
+            spec = {"text": body}
+        else:
+            return "(internal: kind must be 'reminder', 'device' or 'brief')"
+        return await asyncio.to_thread(automations.add, name, kind, cron, spec, "user",
+                                       True, bool(once))
+
+    @function_tool
+    async def delete_automation(self, ctx: RunContext, name: str) -> str:
+        """Delete/undo a scheduled automation by name. Use when the user wants a routine,
+        schedule, or brief removed.
+
+        Args:
+            name: the automation's name.
+        """
+        return await asyncio.to_thread(automations.remove, name)
 
     @function_tool
     async def delete_session(self, ctx: RunContext, name: str) -> str:
@@ -1819,10 +1924,21 @@ async def entry(ctx: agents.JobContext):
         if getattr(ev, "is_final", False) and (ev.transcript or "").strip():
             _pending_cmd["text"] = ev.transcript.strip()
 
+    # ---- daily conversation log: user/assistant turns + tool calls, mined nightly by the
+    # dream loop for automatable patterns (convo_logs/YYYY-MM-DD.jsonl). ----
+    @session.on("conversation_item_added")
+    def _on_convo_item(ev):
+        item = getattr(ev, "item", None)
+        role = getattr(item, "role", None)
+        if role in ("user", "assistant"):
+            convo_log.log_item(role, getattr(item, "text_content", "") or "")
+
     @session.on("function_tools_executed")
     def _on_cmd_tools(ev):
         text, _pending_cmd["text"] = _pending_cmd["text"], None
         names = [fc.name for fc in getattr(ev, "function_calls", [])]
+        if names:
+            convo_log.log_item("tool", ", ".join(names))
         if text and names:
             # off the event loop — record() does file IO under a cross-process lock
             _t = asyncio.create_task(asyncio.to_thread(commands_freq.record, text, names))
@@ -1909,6 +2025,25 @@ async def entry(ctx: agents.JobContext):
     is_watch = (ctx.room.name or "") == "watch"
     if not ambient and not is_watch:
         await session.say(personas.pick_greeting(persona))
+        # Deliver anything that happened while no session was live — dream-loop decisions,
+        # finished daily briefs — as one natural spoken update right after the greeting.
+        pending = await asyncio.to_thread(announce_queue.drain)
+        if pending:
+            digest = "\n".join(f"- ({p.get('source','')}) {p['text']}" for p in pending)
+            try:
+                await session.generate_reply(
+                    instructions=(
+                        "While the user was away, these things happened (results of your own "
+                        "overnight work). Relay them naturally in a few short spoken sentences "
+                        "— lead with the most useful content (e.g. the actual brief), mention "
+                        "any new routines you set up and that saying 'remove the <name> "
+                        "automation' undoes them. Never say 'agent', 'session', or 'queue'. "
+                        f"Items:\n{digest}"
+                    ),
+                    tool_choice="none",
+                )
+            except Exception:
+                pass
 
     # Real-time Ring motion/ding -> fresh snapshot + Gemma description -> announce, but ONLY while
     # this session is live (the handler is registered here and torn down on shutdown, so it's

@@ -15,10 +15,6 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agent"))
 import personas  # noqa: E402
 
-BASE = sys.argv[1].rstrip("/")
-MODEL = sys.argv[2]
-MODE = sys.argv[3] if len(sys.argv) > 3 else "--all"
-
 ENABLED = {"wiz", "nest", "tv", "petlibro", "tesla"}
 SYSTEM = personas.build_voice_instructions(personas.PERSONAS["kronik"], ENABLED)
 
@@ -234,9 +230,13 @@ def run_perf():
             "tok_s_median": int(st.median(tps)) if tps else None}
 
 
-res = {"model": MODEL, "base": BASE}
-if MODE in ("--all", "--quality-only"):
-    res["quality"] = run_quality()
-if MODE in ("--all", "--perf-only"):
-    res["perf"] = run_perf()
-print(json.dumps(res, indent=1))
+if __name__ == "__main__":
+    BASE = sys.argv[1].rstrip("/")
+    MODEL = sys.argv[2]
+    MODE = sys.argv[3] if len(sys.argv) > 3 else "--all"
+    res = {"model": MODEL, "base": BASE}
+    if MODE in ("--all", "--quality-only"):
+        res["quality"] = run_quality()
+    if MODE in ("--all", "--perf-only"):
+        res["perf"] = run_perf()
+    print(json.dumps(res, indent=1))

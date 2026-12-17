@@ -49,9 +49,17 @@ def init():
             c.execute("ALTER TABLE sessions ADD COLUMN announced_at REAL")
     except Exception:
         pass  # column already exists — ignore
+    # origin: WHERE the dispatch came from, so its result can be delivered back there.
+    # "" / NULL = voice or web chat (announced in-session); "imessage:<chat_guid>" =
+    # texted in, and the reply must be sent to that conversation.
+    try:
+        with _conn() as c:
+            c.execute("ALTER TABLE sessions ADD COLUMN origin TEXT")
+    except Exception:
+        pass
 
 
-def create(name, task, workdir):
+def create(name, task, workdir, origin=""):
     """Register a new (or reset an existing) session, marked running. Returns the CANONICAL
     name: every other query matches COLLATE NOCASE, but the UNIQUE(name) constraint behind
     ON CONFLICT is case-sensitive — so 'Fremont Weather' and 'fremont weather' could coexist
@@ -66,13 +74,13 @@ def create(name, task, workdir):
         if r:
             name = r["name"]
         c.execute(
-            """INSERT INTO sessions(name,opencode_session_id,workdir,task,status,last_message,last_output,created_at,updated_at,announced_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)
+            """INSERT INTO sessions(name,opencode_session_id,workdir,task,status,last_message,last_output,created_at,updated_at,announced_at,origin)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(name) DO UPDATE SET
                   task=excluded.task, status='running', last_message=excluded.task,
                   opencode_session_id=NULL, workdir=excluded.workdir, updated_at=excluded.updated_at,
-                  announced_at=NULL""",
-            (name, None, workdir, task, "running", task, "", now, now, None),
+                  announced_at=NULL, origin=excluded.origin""",
+            (name, None, workdir, task, "running", task, "", now, now, None, origin),
         )
     return name
 

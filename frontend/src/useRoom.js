@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Room, RoomEvent, Track } from 'livekit-client'
 
 // same-origin when served behind the HTTPS proxy (iPhone/LAN); direct on localhost dev
 const sameOrigin = (location.protocol === 'https:' || location.port === '8443')
@@ -30,6 +29,9 @@ const ENROLL_TAKE_SECONDS = 6
 
 export function useRoom() {
   const [connected, setConnected] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [availability, setAvailability] = useState('checking')
+  const [cameraError, setCameraError] = useState('')
   const [connecting, setConnecting] = useState(false)
   const [status, setStatus] = useState({ state: '', text: 'Disconnected' })
   const [messages, setMessages] = useState([])   // {id, isAgent, text, final}
@@ -53,6 +55,7 @@ export function useRoom() {
   const [enrollLabel, setEnrollLabel] = useState('') // live status shown on the enroll button
 
   const roomRef = useRef(null)
+  const audioElements = useRef(new Map())
   const wakeLockRef = useRef(null)
   const audioCtxRef = useRef(null)
   const localIdentityRef = useRef(null)
@@ -172,6 +175,11 @@ export function useRoom() {
     setConnecting(false)
     setMuted(false)
     analysersRef.current = { you: null, agent: null }
+    for (const [track, el] of audioElements.current) {
+      track.detach(el)
+      el.remove()
+    }
+    audioElements.current.clear()
     if (roomRef.current) { try { roomRef.current.disconnect() } catch (e) {} roomRef.current = null }
     if (deferredBufRef.current.length) {
       const transcript = deferredBufRef.current
@@ -208,11 +216,15 @@ export function useRoom() {
       // experimental agent in another room); default is the normal Kronik room.
       const roomName = new URLSearchParams(location.search).get('room') ||
         (personaRef.current === '__gemma__' ? 'gemma' : 'voice')
-      const res = await fetch(
-        `${TOKEN_URL}?room=${encodeURIComponent(roomName)}&identity=${identity}&persona=${personaRef.current}` +
-        `&ambient=${ambientRef.current ? 'on' : 'off'}`, {
-        headers: { 'ngrok-skip-browser-warning': 'true' },   // skip ngrok's free-tier interstitial
-      })
+      const [{ Room, RoomEvent, Track }, res] = await Promise.all([
+        import('livekit-client'),
+        fetch(
+          `${TOKEN_URL}?room=${encodeURIComponent(roomName)}&identity=${identity}&persona=${encodeURIComponent(personaRef.current)}` +
+          `&ambient=${ambientRef.current ? 'on' : 'off'}`,
+          { headers: _NGROK },
+        ),
+      ])
+      if (!res.ok) throw new Error('Voice service unavailable')
       const { token, url, iceServers } = await res.json()
       // Behind a TLS proxy (Caddy/ngrok) reach LiveKit same-origin; direct ws on localhost dev.
       const lkUrl = (location.protocol === 'https:') ? `wss://${location.host}` : url
@@ -227,11 +239,24 @@ export function useRoom() {
       }
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) {
-          const el = track.attach(); el.style.display = 'none'; document.body.appendChild(el)
+          const el = track.attach()
+          el.style.display = 'none'
+          document.body.appendChild(el)
+          audioElements.current.set(track, el)
           try { analysersRef.current.agent = makeAnalyser(track.mediaStreamTrack) } catch (e) {}
         }
       })
-      room.on(RoomEvent.Disconnected, () => teardown())
+      room.on(RoomEvent.TrackUnsubscribed, track => {
+        const el = audioElements.current.get(track)
+        if (el) {
+          track.detach(el)
+          el.remove()
+          audioElements.current.delete(track)
+        }
+      })
+      room.on(RoomEvent.Disconnected, () => {
+        if (roomRef.current === room) teardown()
+      })
 
       await room.connect(lkUrl, token, connectOpts)
 
@@ -258,9 +283,8 @@ export function useRoom() {
       acquireWakeLock()   // keep the phone screen on so iOS can't suspend the mic
     } catch (e) {
       console.error(e)
-      setStatus({ state: 'error', text: 'Error: ' + (e.message || e) })
-      setConnecting(false)
       teardown()
+      setStatus({ state: 'error', text: 'Couldn’t connect to voice. Try again or send a message.' })
     }
   }, [onGemmaTranscription, onTranscription, populateMics, teardown, acquireWakeLock])
 
@@ -268,6 +292,7 @@ export function useRoom() {
   const sendChatMessage = useCallback(async (text) => {
     const msg = (text || '').trim()
     if (!msg) return
+    setSending(true)
     const uid = 'u-' + Date.now() + '-' + Math.random().toString(36).slice(2)
     const aid = 'a-' + Date.now() + '-' + Math.random().toString(36).slice(2)
     // history = everything shown so far (voice + text) plus this new message
@@ -283,6 +308,7 @@ export function useRoom() {
         headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
         body: JSON.stringify({ messages: history, persona: personaRef.current }),
       })
+      if (!res.ok) throw new Error('Chat unavailable')
       const reader = res.body.getReader()
       const dec = new TextDecoder()
       let buf = ''
@@ -297,7 +323,13 @@ export function useRoom() {
           if (!line) continue
           let ev
           try { ev = JSON.parse(line.slice(5).trim()) } catch { continue }
-          if (ev.type === 'delta') {
+          if (ev.type === 'tool') {
+            const activity = ({
+              lights_status: 'Checking lights', control_lights: 'Adjusting lights',
+              feed_cat: 'Contacting feeder', cat_feeder_status: 'Checking feeder',
+            })[ev.name] || 'Working'
+            setMessages(prev => prev.map(m => m.id === aid ? { ...m, activity } : m))
+          } else if (ev.type === 'delta') {
             setMessages(prev => prev.map(m => (m.id === aid ? { ...m, text: m.text + ev.text } : m)))
           } else if (ev.type === 'error') {
             setMessages(prev => prev.map(m => (m.id === aid
@@ -305,17 +337,18 @@ export function useRoom() {
           }
         }
       }
-      setMessages(prev => prev.map(m => (m.id === aid ? { ...m, final: true } : m)))
+      setMessages(prev => prev.map(m => (m.id === aid ? { ...m, text: m.text || "No reply received. Please try again.", final: true } : m)))
     } catch (e) {
       console.warn('chat failed', e)
       setMessages(prev => prev.map(m => (m.id === aid
         ? { ...m, text: m.text || "Couldn't reach the chat server.", final: true } : m)))
-    }
+    } finally { setSending(false) }
   }, [])
 
   const toggleMute = useCallback(async () => {
     const room = roomRef.current
     if (!room) return
+    const { Track } = await import('livekit-client')
     const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
     if (!pub) return
     const next = !muted
@@ -398,7 +431,7 @@ export function useRoom() {
       const list = d.personas || []
       setPersonaList(list)
       // if our selected persona was deleted elsewhere, fall back to the default
-      if (list.length && !list.some((p) => p.key === personaRef.current)) setPersona('kronik')
+      if (list.length && personaRef.current !== '__gemma__' && !list.some((p) => p.key === personaRef.current)) setPersona('kronik')
     } catch (e) { /* ignore */ }
   }, [])
 
@@ -411,9 +444,13 @@ export function useRoom() {
 
   const fetchCommands = useCallback(async () => {
     try {
-      const d = await fetch(COMMANDS_URL, { headers: _NGROK }).then((r) => r.json())
+      const response = await fetch(COMMANDS_URL, { headers: _NGROK, signal: AbortSignal.timeout(10000) })
+      if (response.status === 401) return setAvailability('signed out')
+      if (!response.ok) throw new Error('Unavailable')
+      const d = await response.json()
+      setAvailability('online')
       setCmdPills(Array.isArray(d.commands) ? d.commands : [])
-    } catch (e) { /* ignore — pills are a nice-to-have */ }
+    } catch { setAvailability('offline') }
   }, [])
 
   const savePersona = useCallback(async ({ key, label, personality, voice, greeting }) => {
@@ -454,6 +491,7 @@ export function useRoom() {
   }, [])
 
   /* ---------- Ring live view (WebRTC) ---------- */
+  const liveAbortRef = useRef(null)
   const liveVideoRef = useRef(null)
   const livePcRef = useRef(null)
   const liveWsRef = useRef(null)
@@ -461,6 +499,9 @@ export function useRoom() {
   const [liveStatus, setLiveStatus] = useState('')   // '', 'connecting', 'live', 'failed', 'error…'
 
   const stopLiveView = useCallback(() => {
+    liveAbortRef.current?.abort()
+    liveAbortRef.current = null
+    if (liveWsRef.current) liveWsRef.current.onclose = null
     try { liveWsRef.current?.send(JSON.stringify({ type: 'stop' })) } catch (e) { /* */ }
     try { liveWsRef.current?.close() } catch (e) { /* */ }
     try { livePcRef.current?.close() } catch (e) { /* */ }
@@ -470,11 +511,20 @@ export function useRoom() {
   }, [])
 
   const startLiveView = useCallback(async (camera = 'bedroom') => {
-    if (livePcRef.current) return
+    if (liveAbortRef.current) return
+    const controller = new AbortController()
+    liveAbortRef.current = controller
+    setCameraError('')
     setLiveActive(true); setLiveStatus('connecting')
     try {
-      const ice = await fetch(LIVE_ICE_URL, { headers: { 'ngrok-skip-browser-warning': 'true' } })
-        .then((r) => r.json()).catch(() => ({ iceServers: [] }))
+      const res = await fetch(LIVE_ICE_URL, { headers: _NGROK, signal: controller.signal })
+      const ice = await res.json()
+      if (controller.signal.aborted) return
+      if (!res.ok) {
+        stopLiveView()
+        setCameraError(ice.error || 'Camera unavailable.')
+        return
+      }
       const pc = new RTCPeerConnection({ iceServers: ice.iceServers || [] })
       livePcRef.current = pc
       const stream = new MediaStream()
@@ -497,20 +547,29 @@ export function useRoom() {
                                    sdpMLineIndex: e.candidate.sdpMLineIndex }))
         }
       }
+      ws.onclose = () => {
+        if (liveWsRef.current !== ws) return
+        stopLiveView()
+        setCameraError('Camera unavailable. Check the Ring connection and try again.')
+      }
       ws.onmessage = async (ev) => {
         const m = JSON.parse(ev.data)
         if (m.type === 'answer') await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp })
         else if (m.type === 'ice') {
           try { await pc.addIceCandidate({ candidate: m.candidate, sdpMLineIndex: m.sdpMLineIndex }) }
           catch (e) { /* */ }
-        } else if (m.type === 'error') { setLiveStatus('error: ' + m.message); stopLiveView() }
+        } else if (m.type === 'error') { stopLiveView(); setCameraError(m.message || 'Camera unavailable.') }
       }
       ws.onopen = async () => {
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         ws.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
       }
-    } catch (e) { setLiveStatus('error'); stopLiveView() }
+    } catch (e) {
+      if (controller.signal.aborted) return
+      stopLiveView()
+      setCameraError('Couldn’t open the camera.')
+    }
   }, [stopLiveView])
 
   /* ---------- init ---------- */
@@ -522,15 +581,26 @@ export function useRoom() {
     fetchPersonas()
     fetchVoices()
     fetchCommands()
+    const refresh = () => {
+      if (document.visibilityState === 'visible') fetchCommands()
+    }
+    const timer = setInterval(refresh, 60000)
+    window.addEventListener('online', refresh)
+    const offline = () => setAvailability('offline')
+    window.addEventListener('offline', offline)
     const onDeviceChange = () => populateMics()
     navigator.mediaDevices?.addEventListener('devicechange', onDeviceChange)
     // wake locks auto-release when the tab is hidden; re-acquire when the user
     // comes back if the call is still up
     const onVis = () => {
+      refresh()
       if (document.visibilityState === 'visible' && roomRef.current) acquireWakeLock()
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
+      clearInterval(timer)
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('offline', offline)
       navigator.mediaDevices?.removeEventListener('devicechange', onDeviceChange)
       document.removeEventListener('visibilitychange', onVis)
     }
@@ -544,6 +614,11 @@ export function useRoom() {
     enrolled, enrolling, enrollLabel, enrollVoice, deleteSpeaker,
     liveActive, liveStatus, liveVideoRef, startLiveView, stopLiveView,
     connect, disconnect: teardown, toggleMute, changeMic, sendChatMessage,
-    cmdPills,
+    cmdPills, sending, availability, cameraError,
+    clearChat: () => setMessages([]),
+    dismissError: () => {
+      setCameraError('')
+      if (status.state === 'error') setStatus({ state: '', text: 'Disconnected' })
+    },
   }
 }

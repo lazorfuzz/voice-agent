@@ -1,73 +1,65 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#181310">
-<title>Kronik — Sign in</title>
-<style>
-  :root{
-    --ground:#181310; --panel:rgba(38,30,24,.62); --edge:rgba(240,162,76,.22);
-    --ink:#f4ead9; --muted:#a99a86; --ember-lo:#F0A24C; --ember-hi:#d9713a; --err:#e2704e;
-    --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-  }
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{
-    margin:0; background:var(--ground); color:var(--ink);
-    font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
-    display:grid; place-items:center; padding:24px;
-    background-image:
-      radial-gradient(60% 45% at 78% 12%, rgba(240,162,76,.16), transparent 60%),
-      radial-gradient(55% 40% at 12% 88%, rgba(217,113,58,.14), transparent 60%);
-  }
-  .card{
-    width:min(360px,100%); background:var(--panel);
-    -webkit-backdrop-filter:blur(22px) saturate(1.3); backdrop-filter:blur(22px) saturate(1.3);
-    border:1px solid var(--edge); border-radius:20px; padding:30px 26px 26px;
-    box-shadow:0 20px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.06);
-  }
-  .logo{
-    font-family:var(--font-mono); font-weight:600; letter-spacing:.34em;
-    text-transform:uppercase; font-size:15px;
-    background:linear-gradient(152deg,var(--ember-lo),var(--ember-hi));
-    -webkit-background-clip:text; background-clip:text; color:transparent;
-  }
-  h1{font-size:15px; font-weight:500; margin:14px 0 2px; color:var(--ink)}
-  p.sub{margin:0 0 22px; color:var(--muted); font-size:13px}
-  label{display:block; font-family:var(--font-mono); text-transform:uppercase;
-    letter-spacing:.14em; font-size:11px; color:var(--muted); margin:0 0 8px}
-  input{
-    width:100%; padding:13px 14px; font-size:16px; color:var(--ink);
-    background:rgba(0,0,0,.28); border:1px solid var(--edge); border-radius:12px; outline:none;
-  }
-  input:focus{border-color:var(--ember-lo); box-shadow:0 0 0 3px rgba(240,162,76,.16)}
-  button{
-    width:100%; margin-top:16px; padding:13px; font-size:14px; font-weight:600; cursor:pointer;
-    font-family:var(--font-mono); text-transform:uppercase; letter-spacing:.18em; color:#2a1c10;
-    background:linear-gradient(152deg,var(--ember-lo),var(--ember-hi));
-    border:0; border-radius:12px;
-  }
-  button:active{transform:translateY(1px)}
-  .err{display:none; margin:14px 0 0; color:var(--err); font-size:13px; text-align:center}
-  .err.show{display:block}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e1eae7">
+  <title>Sign in to Kronik</title>
+  <link rel="icon" href="/landscape/mark.svg">
+  <link rel="stylesheet" href="/landscape/base.css">
+  <style>
+    body{min-height:100svh}
+    main{display:grid;justify-items:center;padding:clamp(32px,10svh,140px) 20px 100px}
+    .sun{width:clamp(68px,10svh,104px);margin-bottom:32px}
+    h1{font-size:clamp(48px,min(14vw,8svh),80px)}
+    form{display:grid;gap:14px;width:min(356px,100%);margin-top:30px}
+    label{display:flex;align-items:center;background:#fffdf7f5;border:1px solid #3b331c36;border-radius:32px;
+      padding:0 6px 0 22px;box-shadow:0 5px 22px #5734150d}
+    label:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+    input{background:none;border:none;min-width:0;flex:1;padding:16px 0}
+    input:focus-visible{outline:0}
+    #reveal{width:44px;height:44px;border-radius:50%}
+    #reveal:hover{background:#152f3710}
+    #err{background:var(--paper);padding:10px 16px;color:#9d2f13;text-align:center;border-radius:18px;font-size:14px}
+    @media(max-height:620px){main{padding-top:25px}.sun{display:none}}
+  </style>
 </head>
 <body>
-  <form class="card" method="post" action="/auth/login">
-    <div class="logo">Kronik</div>
-    <h1>Sign in</h1>
-    <p class="sub">This home console is private.</p>
-    <label for="pw">Password</label>
-    <input id="pw" name="password" type="password" autocomplete="current-password"
-           autofocus required>
-    <button type="submit">Enter</button>
-    <p class="err" id="err">Wrong password — try again.</p>
-  </form>
+  <div class="scenery"></div>
+  <header><div class="brand">Kronik</div></header>
+  <main>
+    <div class="sun" aria-hidden="true">
+      <svg viewBox="0 -28 64 56" stroke="currentColor" stroke-width="4.4" stroke-linecap="round">
+        <path d="M4 -3v6 M11 -9v18 M18 -16v32 M25 -10v20 M32 -22v44 M39 -13v26 M46 -7v14 M53 -11v22 M60 -3v6"/>
+      </svg>
+    </div>
+    <h1>Welcome <em>back</em></h1>
+    <form method="post" action="/auth/login">
+      <label>
+        <input id="pw" name="password" type="password" autocomplete="current-password" aria-label="Password" placeholder="Password" required>
+        <button type="button" id="reveal" aria-label="Show password">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
+            <path id="slash" d="M3 3l18 18" visibility="hidden"/>
+          </svg>
+        </button>
+      </label>
+      <p role="alert" id="err" hidden>Incorrect password. Please try again.</p>
+      <button class="primary" type="submit">Sign in <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+    </form>
+  </main>
   <script>
+    const pw = document.getElementById('pw')
+    const reveal = document.getElementById('reveal')
+    reveal.onclick = () => {
+      const show = pw.type === 'password'
+      pw.type = show ? 'text' : 'password'
+      reveal.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+      document.getElementById('slash').setAttribute('visibility',show ? 'visible' : 'hidden')
+    }
     if (new URLSearchParams(location.search).has('e')) {
-      document.getElementById('err').classList.add('show');
-      document.getElementById('pw').focus();
+      document.getElementById('err').hidden = false
+      pw.focus()
     }
   </script>
 </body>

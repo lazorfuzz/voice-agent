@@ -2,12 +2,14 @@
 	# self-signed internal CA (trust its root on the iPhone, or tap through the warning)
 	local_certs
 	admin off
+	auto_https disable_redirects
 }
 
 # The IP must be named here so Caddy provisions an internal cert with it as a SAN and
 # serves it by default (browsers send NO SNI for a bare IP, so a wildcard :8443 can't
 # pick a cert). run_all.sh rewrites this line automatically when the DHCP lease changes.
 <your-LAN-IP>:8443 {
+	bind <your-LAN-IP>
 	tls internal
 
 	# LiveKit signaling WebSocket -> container (published on host :7880)
@@ -78,7 +80,7 @@
 		}
 		# --- PWA install assets: public so iOS can fetch them during "Add to Home Screen"
 		#     (Safari may request the manifest/icons without the session cookie). ---
-		@pwa path /manifest.webmanifest /icon-192.png /icon-512.png /icon-maskable-512.png /apple-touch-icon.png
+		@pwa path /landscape/* /manifest.webmanifest /icon-192.png /icon-512.png /icon-maskable-512.png /apple-touch-icon.png
 		handle @pwa {
 			reverse_proxy 127.0.0.1:8000
 		}

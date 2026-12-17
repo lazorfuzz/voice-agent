@@ -73,6 +73,10 @@ DEVICE_INTEGRATIONS = {"tv", "nest", "roomba", "wiz", "ring", "tesla", "petlibro
 # user-facing feature). Every actual capability — including OpenCode sessions — is an opt-in integration.
 ALWAYS_ON_TOOLS = {
     "hold_for_more_input", "ignore_input",
+    # Automations are core assistant functionality, not an integration: the scheduler
+    # itself is always available (what a routine DOES is separately gated by the device
+    # allowlist in automations._allowed_tools).
+    "list_automations", "create_automation", "modify_automation", "delete_automation",
 }
 
 

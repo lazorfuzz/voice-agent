@@ -90,3 +90,28 @@ livekit/.livekit.runtime.yaml.new
 # personal usage data: frequent-command pill stats (web UI home screen)
 agent/commands_freq.json
 agent/commands_freq.json.lock
+
+# dream-loop runtime state (personal): automations, announcement queue, transcripts
+agent/automations.json
+agent/automations.json.lock
+agent/announce_queue.json
+agent/announce_queue.json.lock
+agent/.last_dream_day
+convo_logs/
+# iMessage bridge runtime state (last-read rowid, sent log, /reset floor, ...).
+# Glob, not a list: every new state file the bridge adds is host state, and the
+# two most recent ones were missed by an explicit list.
+agent/.imessage_*
+
+# Local backups (Caddyfile.bak.*, run_all.sh.bak.*, ...) — these copy real host config
+# (LAN IP, absolute paths, published routes) and must never be committed.
+*.bak
+*.bak.*
+*.orig
+
+# runtime stamp: newest agent/*.py mtime, used by run_all.sh to decide when to SIGHUP
+# token_server so code changes take effect. Host state, not source.
+.agent_code_mtime
+
+# one-off data migration snapshots (real schedules/host state)
+*.premigration.*

@@ -30,6 +30,54 @@ Restart the agent afterward so it picks up the newly enabled tools.
 | `petlibro` | PetLibro pet feeder         | PetLibro email/password login | A PetLibro account |
 | `roomba`   | iRobot Roomba               | iRobot cloud login to fetch the local password, then enter the Roomba's LAN IP | A Roomba on the LAN + iRobot account |
 
+## iMessage (macOS only, optional)
+
+Text the assistant from your phone and get replies in Messages. It has the **same tools as
+voice**, so anyone who can text an allowlisted handle can run them — `IMESSAGE_ALLOW` is the
+security boundary. Off by default.
+
+```bash
+# agent/.env.local
+IMESSAGE_ALLOW=you@example.com,+15551234567   # ONLY these handles may drive the assistant
+IMESSAGE_PERSONA=consuela                     # optional
+# IMESSAGE_TO=+15551234567                    # optional; defaults to the first phone
+#                                             #   number in IMESSAGE_ALLOW
+```
+
+Setting `IMESSAGE_ALLOW` is what turns the bridge on — there is no separate flag. Replies and
+alerts all go to one destination (`IMESSAGE_TO`, or the allowlist's first phone number), so
+the conversation never splits across threads.
+
+**Grant two macOS permissions**, or the bridge starts and does nothing:
+
+- **Full Disk Access** for `.venv/bin/python` — it reads `~/Library/Messages/chat.db`.
+- **Automation → Messages** for the same binary — it sends via AppleScript.
+
+Both are attributed by *process lineage*: a binary granted access when run from Terminal may
+still be denied when started by launchd. If the log says it cannot read the Messages DB,
+grant access to the exact interpreter path the log prints, then restart.
+
+### If replies arrive as blue bubbles (they look like your own messages)
+
+This happens when your Mac and phone share one Apple ID. iMessage decides the bubble on the
+**receiving** device: if your phone lists the alias the Mac sends *from* under **Settings →
+Messages → Send & Receive → "You can be reached by iMessage at"**, the phone recognises that
+alias as itself and renders the replies as self-sent.
+
+**Fix it on the phone: leave the phone number checked and uncheck the email addresses.** The
+Mac then sends from an email alias your phone does not claim, and replies arrive as a normal
+grey incoming thread.
+
+Two consequences, both required for it to keep working:
+
+1. Your phone no longer receives at those email aliases, so replies must go to the **phone
+   number** — which the default already does. Only set `IMESSAGE_TO` if you need to override it.
+2. The Mac must keep sending from an email alias (**Messages → Settings → iMessage → "Start
+   new conversations from"**). If it ever switches to the phone number, bubbles go blue again.
+
+You cannot diagnose this from the Mac: its `chat.db` records `is_from_me=1` either way,
+because it is the sender. Only the receiving phone can tell you.
+
 ## Identity & names (optional)
 
 These env vars (in `agent/.env.local`) make prompts/responses generic — all optional:

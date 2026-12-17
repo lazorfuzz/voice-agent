@@ -36,6 +36,7 @@ except ImportError:
 
 import ring_tools
 from ring_doorbell.webrtcstream import RingWebRtcMessage
+from ring_doorbell.exceptions import AuthenticationError
 
 _KEEPALIVE_S = 30
 
@@ -44,6 +45,9 @@ async def _ice(request: web.Request) -> web.Response:
     try:
         ring = await ring_tools._session()
         servers = ring.get_ice_servers()
+    except AuthenticationError:
+        return web.json_response({"error": "Ring needs to be linked again on your Mac."},
+                                 status=503, headers={"Access-Control-Allow-Origin": "*"})
     except Exception:
         servers = ["stun:stun.l.google.com:19302"]
     return web.json_response(

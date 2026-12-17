@@ -1,0 +1,159 @@
+"""The dream loop: a nightly job (spawned by the automations runner at DREAM_AT, default 03:00)
+that reads the previous day's voice conversations and decides — conservatively — whether
+any recurring pattern is worth automating on the user's behalf:
+
+  - repeated device habits  -> a scheduled device action ("lights off at 23:00")
+  - repeated info requests  -> a daily brief (a background research session whose result
+                               is queued and spoken when the user next connects)
+
+Everything it does is announced via announce_queue, and every automation can be undone by
+voice ("remove the X automation"), so the loop stays transparent and reversible.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
+
+import announce_queue
+import automations
+import config
+import convo_log
+
+MAX_NEW_PER_NIGHT = 2      # conservative: at most 2 new automations per dream
+
+_PROMPT = """You are the overnight planning brain of a home voice assistant. Below are the \
+user's voice conversations from yesterday (times are local, 24h) and the automations that \
+already exist. Decide whether any RECURRING pattern deserves a new automation. Be very \
+conservative: only propose an automation when the SAME kind of request appears at least \
+twice, or the user explicitly wished for something to happen automatically. Most nights \
+the right answer is NO new automations.
+
+Available automation kinds:
+- "device": schedule one device action daily at HH:MM. Tools: {tools}.
+  spec = {{"tool": <tool>, "args": {{...}}}} — control_lights args: action (on/off/brightness/color), \
+which (light group or empty for all), brightness (1-100), color. set_thermostat_temperature args: \
+temperature (F). control_roomba args: action (clean/dock). feed_cat args: portions (int, default 1). \
+set_thermostat_mode args: mode (heat/cool/auto/off). doordash_order args: store_query (exact \
+restaurant name), item_query (exact item), quantity, max_total_cents (price cap incl. tip) — \
+THIS SPENDS MONEY: propose only on an explicit user wish, never from inferred patterns; it \
+will be created paused for the user to approve.
+- "brief": a daily research brief prepared at HH:MM and read to the user when they next \
+connect. spec = {{"task": <clear research instruction ending with 'Reply in 3-5 short spoken \
+sentences.'>}}. Good for topics the user asks about repeatedly (weather, markets, news on X).
+
+EXISTING automations (do NOT duplicate these or anything close to them):
+{existing}
+
+YESTERDAY'S CONVERSATIONS:
+{convo}
+
+Reply with ONLY a JSON object:
+{{"proposals": [{{"name": "<short name>", "kind": "device"|"brief"|"reminder",
+   "cron": "<5-field cron: min hour day-of-month month day-of-week, e.g. '30 9 * * *' for
+            every day at 09:30, '0 8 * * 1-5' for weekdays at 08:00>",
+   "spec": {{...}}, "why": "<one sentence citing the observed pattern>"}}, ...]}}
+For kind "reminder" the spec is {{"text": "<the message to send>"}}.
+An empty proposals list is a perfectly good answer."""
+
+
+def _llm(prompt: str) -> str:
+    body = {
+        "model": os.environ["LLM_MODEL"],
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    req = urllib.request.Request(
+        os.environ["OPENAI_BASE_URL"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', 'x')}"})
+    resp = json.load(urllib.request.urlopen(req, timeout=300))
+    return resp["choices"][0]["message"].get("content") or ""
+
+
+def _digest(records: list[dict], limit=120) -> str:
+    lines = []
+    for r in records[-limit:]:
+        role = {"user": "USER", "assistant": "ASSISTANT", "tool": "TOOL"}.get(r["role"], r["role"])
+        lines.append(f"{r.get('hm', '?')} {role}: {r['text'][:200]}")
+    return "\n".join(lines) or "(no conversations yesterday)"
+
+
+def main():
+    # normally mines yesterday (the runner fires at DREAM_AT, deep of night); an explicit
+    # YYYY-MM-DD argv lets us dry-run against any day's transcript.
+    yesterday = (sys.argv[1] if len(sys.argv) > 1
+                 else time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400)))
+    records = convo_log.read_day(yesterday)
+    if len(records) < 4:
+        print(f"[dream] {yesterday}: only {len(records)} records — nothing to learn, skipping")
+        return
+
+    tools = sorted(set(automations._allowed_tools()) & automations.DREAM_TOOLS) \
+        or ["(no device tools enabled)"]
+    existing = json.dumps([{k: a.get(k) for k in ("name", "kind", "cron")}
+                           for a in automations.list_all()]) or "[]"
+    prompt = _PROMPT.format(tools=", ".join(tools), existing=existing,
+                            convo=_digest(records))
+
+    raw = _llm(prompt)
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    if not m:
+        print(f"[dream] no JSON in reply: {raw[:200]!r}")
+        return
+    try:
+        proposals = (json.loads(m.group()).get("proposals") or [])[:MAX_NEW_PER_NIGHT]
+    except Exception as e:
+        print(f"[dream] bad JSON: {e}")
+        return
+
+    allowed = set(automations._allowed_tools()) & automations.DREAM_TOOLS
+    created = []
+    for p in proposals:
+        try:
+            kind, spec = p["kind"], p.get("spec") or {}
+            if kind == "device" and spec.get("tool") not in allowed:
+                continue                      # never schedule an unallowlisted action
+            if kind == "brief" and not (spec.get("task") or "").strip():
+                continue
+            if kind == "reminder" and not (spec.get("text") or "").strip():
+                continue
+            if kind not in ("device", "brief", "reminder"):
+                continue
+            money = kind == "device" and spec.get("tool") in automations.MONEY_TOOLS
+            r = automations.add(p["name"], kind, p["cron"], spec, created_by="dream",
+                                enabled=not money)   # money proposals await explicit enabling
+            if not r.startswith("(internal"):
+                created.append(p)
+                print(f"[dream] created: {p['name']} @ {p['cron']} ({p.get('why','')})")
+        except Exception as e:
+            print(f"[dream] skipped bad proposal {p!r}: {e}")
+
+    for p in created:
+        what = ("a brief" if p["kind"] == "brief"
+                else "a reminder" if p["kind"] == "reminder" else "a routine")
+        # Speak the schedule, never raw cron — describe_schedule renders "daily at 09:30".
+        when = automations.describe_schedule({"cron": p["cron"]})
+        money = (p.get("spec") or {}).get("tool") in automations.MONEY_TOOLS
+        if money:
+            announce_queue.add(
+                f"Overnight I noticed {p.get('why', 'a pattern')} — I prepared an order "
+                f"routine called '{p['name']}' {when}, but it's PAUSED and no money "
+                f"moves until you say 'enable the {p['name']} automation'.", source="dream")
+        else:
+            announce_queue.add(
+                f"Overnight I noticed {p.get('why', 'a pattern')} — so I set up {what} called "
+                f"'{p['name']}' that runs {when}. Say 'remove the {p['name']} automation' "
+                f"any time to undo it.", source="dream")
+    print(f"[dream] done: {len(created)} automation(s) created")
+
+
+if __name__ == "__main__":
+    main()

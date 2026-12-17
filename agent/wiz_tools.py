@@ -10,7 +10,10 @@ broadcast at first use and re-discover automatically if a light stops answering.
 import os
 import json
 import socket
+import subprocess
+import sys
 import threading
+import time
 
 _PORT = 38899
 _BROADCAST = os.environ.get("WIZ_BROADCAST", "255.255.255.255")
@@ -48,6 +51,37 @@ def _send(ip, method, params=None, timeout=1.0):
         s.close()
 
 
+def _check_neighbors(missing):
+    """Use macOS's address cache when a configured bulb misses Wi-Fi broadcasts.
+
+    DHCP may have reused the address. Verify the bulb's MAC before allowing writes.
+    """
+    if not missing or sys.platform != "darwin":
+        return {}
+    try:
+        rows = subprocess.check_output(
+            ["/usr/sbin/arp", "-an"], text=True, timeout=1, stderr=subprocess.DEVNULL
+        ).splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    confirmed = {}
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 4 or fields[2] != "at":
+            continue
+        mac = "".join(part.zfill(2) for part in fields[3].lower().split(":"))
+        if mac not in missing:
+            continue
+        ip = fields[1].strip("()")
+        try:
+            pilot = _send(ip, "getPilot", timeout=0.45)["result"]
+            if pilot.get("mac", "").lower() == mac:
+                confirmed[mac] = ip
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            continue
+    return confirmed
+
+
 def _discover():
     """Broadcast getPilot and map every responding WiZ MAC -> IP."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -73,6 +107,7 @@ def _discover():
                     pass
     finally:
         s.close()
+    found.update(_check_neighbors({mac for _, mac in _LIGHTS} - found.keys()))
     return found
 
 
@@ -206,13 +241,26 @@ _TEMPS = {"warm": 2700, "warm white": 2700, "soft": 3000, "neutral": 4000,
           "cool": 5500, "cool white": 5500, "daylight": 6500}
 
 
+def _missing(targets):
+    # A single broadcast round covers the entire group. Avoid rediscovering the
+    # same offline bulbs twice per bulb per attempt while the caller waits.
+    with _lock:
+        if any(mac not in _ip_by_mac for _, mac in targets):
+            _ip_by_mac.update(_discover())
+        return {mac for _, mac in targets if mac not in _ip_by_mac}
+
+
 def status(which=None) -> str:
     lights = resolve(which)
     if not lights:
         known = ", ".join(n for n, _ in _LIGHTS) or "none configured"
         return f"I couldn't match '{which}'. The lights I know: {known}."
+    missing = _missing(lights)
     parts = []
     for name, mac in lights:
+        if mac in missing:
+            parts.append(f"{name} isn't responding")
+            continue
         try:
             r = get_pilot(mac)
         except Exception:
@@ -232,7 +280,21 @@ def status(which=None) -> str:
     return "; ".join(parts) + "."
 
 
-def control(action, brightness=None, color=None, which=None) -> str:
+def _apply(targets, params):
+    """Send `params` to each (name, mac); return the targets that did not confirm."""
+    failed = []
+    missing = _missing(targets)
+    for name, mac in targets:
+        try:
+            if mac in missing or not _call(mac, "setPilot", params).get("result", {}).get("success"):
+                failed.append((name, mac))
+        except Exception:
+            failed.append((name, mac))
+    return failed
+
+
+def control(action, brightness=None, color=None, which=None, retries=1,
+            retry_delay=2.0) -> str:
     lights = resolve(which)
     if not lights:
         known = ", ".join(n for n, _ in _LIGHTS) or "none configured"
@@ -265,7 +327,6 @@ def control(action, brightness=None, color=None, which=None) -> str:
                     "candlelight, relax, fireplace...).")
     elif a in ("identify", "blink", "find"):
         # pulse each targeted light so the user can tell which is which
-        import time
         for name, mac in lights:
             try:
                 before = get_pilot(mac)
@@ -283,16 +344,32 @@ def control(action, brightness=None, color=None, which=None) -> str:
     if brightness is not None and "dimming" not in params:
         params["dimming"] = max(1, min(100, int(brightness)))
 
-    failed = []
-    for name, mac in lights:
-        try:
-            ok = _call(mac, "setPilot", params).get("result", {}).get("success")
-            if not ok:
-                failed.append(name)
-        except Exception:
-            failed.append(name)
-    if not failed:
-        return said
-    if len(failed) == len(lights):
+    failed = _apply(lights, params)
+    # Spaced retry of ONLY the lights that didn't confirm. _call already retries the UDP
+    # send twice and re-discovers the IP, so anything still failing here was unreachable for
+    # longer than that — a bulb that is briefly asleep, or Wi-Fi congestion. Waiting a couple
+    # of seconds and asking again fixes those.
+    # Default 1: voice and chat get one retry, which costs nothing on the normal path (it
+    # only waits when a light actually failed) and recovers the common transient miss.
+    # Scheduled automations pass more, because nobody is waiting on them and a silent miss
+    # is only discovered hours later (a midnight "lights off" left one bulb on all night).
+    attempt = 0
+    while failed and attempt < retries:
+        time.sleep(retry_delay * (attempt + 1))          # 2s, 4s, 6s ...
+        attempt += 1
+        retried = _apply(failed, params)
+        print(f"[wiz] retry {attempt}/{retries} for "
+              f"{', '.join(n for n, _ in failed)} -> "
+              f"{'all recovered' if not retried else 'still silent: ' + ', '.join(n for n, _ in retried)}",
+              flush=True)
+        failed = retried
+    names = [n for n, _ in failed]
+    if not names:
+        return said if not attempt else f"{said} (recovered {label} on retry {attempt})"
+    if len(names) == len(lights):
         return f"{label} didn't respond — are they powered at the switch?"
-    return f"{said} But {', '.join(failed)} didn't respond."
+    # A partial success must never tell the model the entire group changed.
+    confirmed = _label([light for light in lights if light not in failed])
+    return (f"{said.replace(label, confirmed, 1)} {', '.join(names)} didn't respond"
+            + (f" after {retries} {'retry' if retries == 1 else 'retries'}."
+               if retries else "."))

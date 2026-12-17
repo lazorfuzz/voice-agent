@@ -1,360 +1,191 @@
 import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowUp, Cat, CirclePlus, Ellipsis, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
+  Settings, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight,
+} from 'lucide-react'
 import { useRoom } from './useRoom.js'
 import Presence from './Presence.jsx'
+import Preferences from './Preferences.jsx'
 
-const SEND = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="12" y1="19" x2="12" y2="5" />
-    <polyline points="5 12 12 5 19 12" />
-  </svg>
-)
+function Dialog({ title, close, children }) {
+  const ref = useRef(null)
+  useEffect(() => { ref.current.showModal() }, [])
+  return (
+    <dialog ref={ref} onClose={close} aria-label={title}
+      onClick={e => { if (e.target === ref.current) ref.current.close() }}>
+      <section className="panel">
+        <div className="panelTitle">
+          <h2>{title}</h2>
+          <button className="circle" onClick={() => ref.current.close()} aria-label="Close"><X /></button>
+        </div>
+        {children}
+      </section>
+    </dialog>
+  )
+}
 
-const MIC_ON = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="9" y="2" width="6" height="12" rx="3" />
-    <path d="M5 10a7 7 0 0 0 14 0" />
-    <line x1="12" y1="19" x2="12" y2="23" />
-  </svg>
-)
-const MIC_OFF = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M9 4a3 3 0 0 1 6 0v6" />
-    <path d="M15 12.5V14" />
-    <path d="M5 10a7 7 0 0 0 10.9 5.8M19 10a6.97 6.97 0 0 1-.9 3.4" />
-    <line x1="12" y1="19" x2="12" y2="23" />
-    <line x1="3" y1="3" x2="21" y2="21" />
-  </svg>
-)
-const GEAR = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-  </svg>
-)
-const CAM = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M23 7l-7 5 7 5V7z" />
-    <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-  </svg>
-)
+function shortcut(text) {
+  if (/\b(cat|feeder|feed|pet)\b/i.test(text)) return Cat
+  if (/\b(lights?|lamps?)\b/i.test(text)) {
+    if (/bed|beside/i.test(text)) return Lamp
+    return /\d|dim/i.test(text) ? SunMedium : Lightbulb
+  }
+  return Sparkles
+}
+
+// Saved commands come from speech transcripts. Keep the original request for
+// dispatch, but remove fragments and group equivalent light shortcuts.
+function commandList(commands) {
+  const items = new Map()
+  for (const { text, tools = [] } of commands) {
+    if (!text || /^(yes|no|yeah|nope|actually|she|he|they)\b/i.test(text)) continue
+    let label = text
+    if (tools.includes('control_lights')) {
+      const level = text.match(/^(?:turn |set )?(?:the )?(bedside |beside )?(?:lamps|lights) to (\d{1,3})%?$/i)
+      if (level && +level[2] <= 100) label = (level[1] ? 'Bedside lamps' : 'Lights') + ' · ' + level[2] + '%'
+      if (/^turn (?:off (?:all )?(?:the )?lights|(?:all )?(?:the )?lights off)$/i.test(text)) label = 'Turn lights off'
+    }
+    if (!items.has(label)) items.set(label, { label, text })
+  }
+  return [...items.values()]
+}
+
+function Shortcuts({ commands, send, more }) {
+  if (!commands.length) return null
+  return (
+    <nav className="shortcuts" aria-label="Frequent commands">
+      {commands.slice(0, 3).map(({ text, label }) => {
+        const Icon = shortcut(text)
+        return <button key={text} onClick={() => send(text)} title={label}><Icon /><span>{label}</span></button>
+      })}
+      {commands.length > 2 && (
+        <button className="more" aria-label="All commands" title="All commands" onClick={more}><Ellipsis /></button>
+      )}
+    </nav>
+  )
+}
+
+function Transcript({ messages, who }) {
+  const scroll = useRef(null)
+  const follow = useRef(true)
+  useEffect(() => {
+    const el = scroll.current
+    if (follow.current || !messages.at(-1)?.isAgent) el.scrollTop = el.scrollHeight
+  }, [messages])
+  return (
+    <main ref={scroll} className="thread" aria-label="Conversation" role="log"
+      onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64 }}>
+      {messages.map((m, i) => (
+        <div key={m.id} className={m.isAgent ? 'reply' : 'request'}>
+          {m.isAgent && !messages[i - 1]?.isAgent && <strong>{who}</strong>}
+          <p>{m.text || (!m.final && <span className="waiting">{m.activity || 'Thinking'}…</span>)}</p>
+        </div>
+      ))}
+    </main>
+  )
+}
 
 export default function App() {
   const r = useRoom()
-  const mainRef = useRef(null)
   const [draft, setDraft] = useState('')
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [personaForm, setPersonaForm] = useState(null)   // null | {key?, label, personality, voice}
-  const [personaErr, setPersonaErr] = useState('')
-  const [savingPersona, setSavingPersona] = useState(false)
-  const cur = r.personaList.find((p) => p.key === r.persona)
-  const who = { name: cur?.label || 'Kronik', initial: (cur?.label || 'K').trim()[0].toUpperCase() }
-  const builtins = r.personaList.filter((p) => p.builtin)
-  const customs = r.personaList.filter((p) => !p.builtin)
-
-  const startNew = () => { setPersonaErr(''); setPersonaForm({ label: '', personality: '', voice: r.voices[0] || 'alba' }) }
-  const startEdit = (p) => { setPersonaErr(''); setPersonaForm({ key: p.key, label: p.label, personality: p.personality, voice: p.voice }) }
-  const savePersonaForm = async () => {
-    setSavingPersona(true); setPersonaErr('')
-    try {
-      const saved = await r.savePersona(personaForm)
-      r.setPersona(saved.key)
-      setPersonaForm(null)
-    } catch (err) { setPersonaErr(err.message || 'Could not save') }
-    finally { setSavingPersona(false) }
-  }
-
-  useEffect(() => {
-    const m = mainRef.current
-    if (m) m.scrollTop = m.scrollHeight
-  }, [r.messages])
-
-  const muteLabel = r.muted ? 'Unmute microphone' : 'Mute microphone'
-
-  const submitText = (e) => {
-    e.preventDefault()
-    const t = draft.trim()
-    if (!t) return
-    r.sendChatMessage(t)
+  const [panel, setPanel] = useState('')
+  const who = r.persona === '__gemma__' ? 'Gemma Ears' : r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
+  const commands = commandList(r.cmdPills)
+  const chat = r.messages.length > 0
+  const callStatus = r.muted ? 'Muted' : r.ambient ? 'Ambient mode' : 'Listening'
+  const error = r.status.state === 'error' ? r.status.text : r.cameraError
+  const close = () => setPanel('')
+  const send = text => {
+    if (!text.trim() || r.sending) return
+    r.sendChatMessage(text.trim())
     setDraft('')
+    close()
   }
-
-  const enroll = () => {
-    const nm = prompt('Name for this voice (e.g. your name):')
-    if (nm) r.enrollVoice(nm)
-  }
-
+  const presence = <Presence analysersRef={r.analysersRef} connected={r.connected} muted={r.muted} />
+  const start = (
+    <button className="primary start" disabled={r.connecting} onClick={r.connect}>
+      <Mic /> {r.connecting ? 'Connecting…' : 'Start talking'}
+    </button>
+  )
+  const controls = (
+    <div className="controls">
+      <button className="circle mute" aria-label={r.muted ? 'Unmute microphone' : 'Mute microphone'}
+        title={r.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={r.toggleMute}>
+        {r.muted ? <MicOff /> : <Mic />}
+      </button>
+      <button className="primary hangup" onClick={r.disconnect}><PhoneOff /> End call</button>
+    </div>
+  )
   return (
-    <>
+    <div className={'app' + (chat ? ' chatting' : '')}>
+      <div className="scenery" />
       <header>
-        <div className="brand">
-          <div className="logo">{who.initial}</div>
-          <div className="titles">
-            <h1>{who.name}</h1>
-            <div className="statusRow">
-              <span className={'dot' + (r.status.state ? ' ' + r.status.state : '')}></span>
-              <span className="statusText">{r.status.text}</span>
-            </div>
-          </div>
-        </div>
-
+        <div className="brand">Kronik</div>
         <div className="actions">
-          {r.connected && (
-            <button
-              className={'iconBtn' + (r.muted ? ' danger' : '')}
-              onClick={r.toggleMute} title={muteLabel} aria-label={muteLabel}
-            >
-              {r.muted ? MIC_OFF : MIC_ON}
-            </button>
+          {r.availability === 'signed out' ? <a href="/login">Sign in</a> :
+            <span className={'status ' + r.availability} role="status">{r.availability}</span>}
+          {chat && !r.connected && (
+            <button className="circle" disabled={r.sending || r.connecting} aria-label="New chat" title="New chat"
+              onClick={() => setPanel('New chat')}><SquarePen /></button>
           )}
-          <button
-            className={'iconBtn' + (settingsOpen ? ' on' : '')}
-            onClick={() => setSettingsOpen((v) => !v)}
-            title="Settings" aria-label="Settings"
-          >
-            {GEAR}
-          </button>
-          <button
-            className={'connectBtn' + (r.connected ? ' connected' : '')}
-            disabled={r.connecting}
-            onClick={() => (r.connected ? r.disconnect() : r.connect())}
-          >
-            {r.connected ? 'End' : (r.connecting ? '…' : 'Connect')}
-          </button>
+          <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><Settings /></button>
         </div>
       </header>
 
       {r.liveActive && (
-        <div className="liveView">
-          <div className="liveBar">
-            <span className="liveTitle">
-              <span className={'liveDot' + (r.liveStatus === 'live' ? ' on' : '')} />
-              Bedroom · {r.liveStatus === 'live' ? 'live' : (r.liveStatus || 'connecting…')}
-            </span>
-            <button className="liveClose" onClick={r.stopLiveView} title="Close live view">✕</button>
+        <section className="camera">
+          <div className="cameraBar">
+            <Video /> Bedroom · {r.liveStatus || 'connecting'}
+            <button className="circle" onClick={r.stopLiveView} aria-label="Close live view"><X /></button>
           </div>
-          {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-          <video ref={r.liveVideoRef} autoPlay playsInline className="liveVideo" />
-        </div>
+          <video ref={r.liveVideoRef} autoPlay playsInline />
+        </section>
       )}
 
-      {settingsOpen && (
-        <>
-          <div className="sheetBackdrop" onClick={() => setSettingsOpen(false)} />
-          <div className="sheet" role="dialog" aria-label="Settings">
-            <div className="sheetGrab" />
-
-            <div className="field">
-              <div className="fieldTop">
-                <span className="fieldLabel">Persona</span>
-                {!personaForm && (
-                  <button className="linkBtn" disabled={r.connected} onClick={startNew}>＋ New persona</button>
-                )}
-              </div>
-
-              {!personaForm && (
-                <>
-                  <select
-                    className="fieldSelect"
-                    value={r.persona}
-                    disabled={r.connected}
-                    onChange={(e) => r.setPersona(e.target.value)}
-                  >
-                    {builtins.length > 0 && (
-                      <optgroup label="Built-in">
-                        {builtins.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-                      </optgroup>
-                    )}
-                    {customs.length > 0 && (
-                      <optgroup label="Custom">
-                        {customs.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-                      </optgroup>
-                    )}
-                    <optgroup label="Experimental">
-                      <option value="__gemma__">🧪 Gemma Ears (audio-native)</option>
-                    </optgroup>
-                  </select>
-                  {cur && !cur.builtin && !r.connected && (
-                    <div className="btnRow">
-                      <button className="linkBtn" onClick={() => startEdit(cur)}>Edit</button>
-                      <button
-                        className="linkBtn danger"
-                        onClick={() => { if (confirm(`Delete “${cur.label}”?`)) r.deletePersona(cur.key) }}
-                      >Delete</button>
-                    </div>
-                  )}
-                  {r.connected && <span className="fieldHint">Disconnect to switch or edit personas.</span>}
-                </>
-              )}
-
-              {personaForm && (
-                <div className="personaForm">
-                  <input
-                    className="formInput"
-                    placeholder="Name — e.g. Jarvis"
-                    value={personaForm.label}
-                    onChange={(e) => setPersonaForm({ ...personaForm, label: e.target.value })}
-                  />
-                  <textarea
-                    className="formArea"
-                    rows={6}
-                    placeholder="Personality — how they talk and behave. e.g. You are Jarvis, a dry, hyper-competent British butler-AI. Warm but efficient. Keep replies short (1–2 sentences) since they're spoken aloud."
-                    value={personaForm.personality}
-                    onChange={(e) => setPersonaForm({ ...personaForm, personality: e.target.value })}
-                  />
-                  <div className="formVoiceRow">
-                    <span className="fieldLabel">Voice</span>
-                    <select
-                      className="fieldSelect"
-                      value={personaForm.voice}
-                      onChange={(e) => setPersonaForm({ ...personaForm, voice: e.target.value })}
-                    >
-                      {r.voices.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                    <button
-                      type="button"
-                      className="previewBtn"
-                      disabled={r.previewingVoice === personaForm.voice}
-                      onClick={() => r.previewVoice(personaForm.voice)}
-                      title="Hear this voice"
-                    >
-                      {r.previewingVoice === personaForm.voice ? '♪ …' : '► Preview'}
-                    </button>
-                  </div>
-                  <span className="fieldHint">First preview loads the voice model (a few seconds); instant after.</span>
-                  {personaErr && <span className="formErr">{personaErr}</span>}
-                  <div className="btnRow">
-                    <button className="sheetDone alt" disabled={savingPersona} onClick={savePersonaForm}>
-                      {savingPersona ? 'Saving…' : (personaForm.key ? 'Save changes' : 'Create persona')}
-                    </button>
-                    <button className="linkBtn" onClick={() => setPersonaForm(null)}>Cancel</button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="rowField">
-              <div className="rowText">
-                <span className="fieldLabel">Ambient mode</span>
-                <span className="fieldHint">Always listening — only replies to “Hey {who.name}”.</span>
-              </div>
-              <button
-                className={'toggle' + (r.ambient ? ' on' : '')}
-                disabled={r.connected}
-                aria-pressed={r.ambient}
-                onClick={() => r.setAmbient(!r.ambient)}
-              ><span /></button>
-            </div>
-
-            <div className="field">
-              <span className="fieldLabel">Microphone</span>
-              <select className="fieldSelect" value={r.selectedMic} onChange={(e) => r.changeMic(e.target.value)}>
-                {r.mics.length === 0
-                  ? <option value="">Default microphone</option>
-                  : r.mics.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-              </select>
-            </div>
-
-            {r.ambient && (
-              <div className="field">
-                <div className="fieldTop">
-                  <span className="fieldLabel">Allowed speakers{r.enrolled.length ? ` · ${r.enrolled.length}` : ''}</span>
-                  <button className="linkBtn" disabled={r.enrolling} onClick={enroll}>
-                    {r.enrolling ? (r.enrollLabel || 'Recording…') : '＋ Enroll'}
-                  </button>
-                </div>
-                <span className="fieldHint">
-                  {r.enrolled.length
-                    ? `Only these voices can wake and talk to ${who.name}.`
-                    : `No voices enrolled — ${who.name} responds to anyone.`}
-                </span>
-                {r.enrolled.length > 0 && (
-                  <div className="chips">
-                    {r.enrolled.map((n) => (
-                      <span key={n} className="chip">
-                        {n}
-                        <button title="Remove" onClick={() => r.deleteSpeaker(n)}>×</button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <button
-              className="sheetAction"
-              onClick={() => { r.liveActive ? r.stopLiveView() : r.startLiveView('bedroom'); setSettingsOpen(false) }}
-            >
-              {CAM}<span>{r.liveActive ? 'Close bedroom camera' : 'View bedroom camera'}</span>
-            </button>
-
-            <button className="sheetDone" onClick={() => setSettingsOpen(false)}>Done</button>
-          </div>
-        </>
+      {chat ? <Transcript messages={r.messages} who={who} /> : (
+        <main className="welcome">
+          {presence}
+          <h1>{r.connected ? callStatus : <>How can I <em>help?</em></>}</h1>
+          {r.connected ? controls : start}
+          {(who !== 'Kronik' || r.ambient) && <button className="personaNote" onClick={() => setPanel('Settings')}>
+            {r.ambient ? 'Say “Hey ' + who + '” during calls' : 'Talking with ' + who}
+          </button>}
+        </main>
       )}
 
-      <main ref={mainRef}>
-        <div className="chat">
-          {r.messages.length === 0 ? (
-            <div className="empty">
-              <div className="stage">
-                <Presence analysersRef={r.analysersRef} connected={r.connected} muted={r.muted} size="stage" />
-              </div>
-              <div className="emptyTitle">{who.name}</div>
-              <div className="emptyHint">
-                {r.connected ? (r.muted ? 'Mic muted — unmute or type below.' : 'Listening — say something, or type below.') : 'Talk or type to start.'}
-              </div>
-              {!r.connected && (
-                <button className="big-connect" disabled={r.connecting} onClick={() => r.connect()}>
-                  {r.connecting ? 'Connecting…' : 'Connect'}
-                </button>
-              )}
-              {r.cmdPills.length > 0 && (
-                <div className="cmdPills" aria-label="Frequent commands">
-                  {r.cmdPills.slice(0, 6).map((c) => (
-                    <button key={c.text} className="cmdPill" onClick={() => r.sendChatMessage(c.text)}>
-                      {c.text}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            r.messages.map((m, i) => {
-              const prev = r.messages[i - 1]
-              const grouped = prev && prev.isAgent === m.isAgent
-              return (
-                <div key={m.id} className={'row ' + (m.isAgent ? 'agent' : 'you') + (grouped ? ' grouped' : '')}>
-                  <div className="avatar">{grouped ? '' : (m.isAgent ? who.initial : 'You')}</div>
-                  <div className={'bubble' + (m.final ? '' : ' partial')}>{m.text}</div>
-                </div>
-              )
-            })
-          )}
-        </div>
-      </main>
-
-      {/* text chat works standalone over HTTP — no voice connection / TURN needed */}
-      <form className="composer" onSubmit={submitText}>
-        {r.connected && r.messages.length > 0 && (
-          <div className="dockOrb" title={r.muted ? 'Mic muted' : 'Live'}>
-            <Presence analysersRef={r.analysersRef} connected={r.connected} muted={r.muted} size="dock" />
-          </div>
+      <footer>
+        {error && <div role="alert" className="notice">{error}
+          <button className="circle" aria-label="Dismiss" onClick={r.dismissError}><X /></button>
+        </div>}
+        {!chat && !r.connected && !r.connecting && (
+          <Shortcuts commands={commands} send={send} more={() => setPanel('Frequent commands')} />
         )}
-        <div className="composerPill">
-          <input
-            className="composerInput"
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Message ${who.name}…`}
-            autoComplete="off"
-            enterKeyHint="send"
-          />
-          <button className="composerSend" type="submit" disabled={!draft.trim()} aria-label="Send">
-            {SEND}
-          </button>
-        </div>
-      </form>
-    </>
+        {chat && r.connected && <div className="callBar">
+          {presence}<span role="status">{callStatus}</span>{controls}
+        </div>}
+        <form className="composer" onSubmit={e => { e.preventDefault(); send(draft) }}>
+          <input aria-label="Message" placeholder={`Message ${who}…`} value={draft} autoComplete="off"
+            onChange={e => setDraft(e.target.value)} enterKeyHint="send" />
+          {chat && !r.connected && <button type="button" className="circle" aria-label="Start talking"
+            onClick={r.connect} disabled={r.connecting} title="Start talking"><Mic /></button>}
+          <button className="circle send" type="submit" disabled={!draft.trim() || r.sending} aria-label="Send"><ArrowUp /></button>
+        </form>
+      </footer>
+
+      {panel && <Dialog title={panel} close={close}>
+        {panel === 'Settings' && <Preferences r={r} who={who} close={close} />}
+        {panel === 'Frequent commands' && commands.map(({ text, label }) => {
+          const Icon = shortcut(text)
+          return <button key={text} className="command" onClick={() => send(text)}><Icon />{label}<ChevronRight /></button>
+        })}
+        {panel === 'New chat' && <>
+          <p>Clear the current conversation from this screen?</p>
+          <div className="btnRow">
+            <button className="primary" onClick={() => { r.clearChat(); close() }}><CirclePlus />New chat</button>
+            <button className="linkBtn" onClick={close}>Cancel</button>
+          </div>
+        </>}
+      </Dialog>}
+    </div>
   )
 }

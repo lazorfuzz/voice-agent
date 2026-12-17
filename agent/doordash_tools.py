@@ -1250,3 +1250,58 @@ def roulette_cancel(intent: str) -> str:
         return "No DoorDash roulette order is waiting."
     _cleanup_cart(plan.get("cart_uuid"), intent)
     return "Canceled the DoorDash roulette cart. Nothing was ordered or charged."
+
+
+def scheduled_reorder(store_query: str, item_query: str, quantity: int = 1,
+                      max_total_cents: int = 3000, tip_cents: int | None = None) -> str:
+    """Unattended one-shot reorder for the automations runner: resolve a pinned store +
+    item, cart it, price-cap check against the live quote, submit. Returns a spoken-ready
+    summary either way — scheduled money movement must always be reportable to the user.
+    Mirrors roulette_submit's preview/cleanup discipline."""
+    intent = "scheduled automation reorder on the user's standing instruction"
+    cart_uuid = ""
+    try:
+        raw = search(store_query, intent)
+        try:
+            stores = json.loads(raw).get("stores") or []
+        except ValueError:
+            # tool-level failure text (e.g. expired login) — pass the actionable reason up
+            return f"DoorDash isn't reachable ({raw[:140]}) — no order went in."
+        store = next((s for s in stores
+                      if _merchant_name_matches(store_query, s.get("name") or "")),
+                     stores[0] if stores else None)
+        if not store:
+            return f"I couldn't find {store_query} on DoorDash this morning, so no order went in."
+        store_id = str(store["store_id"])
+        menu_result = json.loads(menu(store_id, item_query, intent))
+        items = _best_item_matches(menu_result.get("items") or [], item_query)
+        if not items:
+            return (f"{store.get('name')} doesn't show '{item_query}' on the menu right now, "
+                    f"so no order went in.")
+        item = items[0]
+        added = json.loads(add_to_cart(store_id, str(menu_result.get("menu_id")),
+                                       str(item.get("item_id")), item.get("name") or item_query,
+                                       int(quantity or 1), intent))
+        cart_uuid = str(added.get("cart_uuid") or "")
+        if not added.get("success") or not cart_uuid:
+            return f"I couldn't cart the {item_query} — no order went in."
+        preview, err = _preview_data(cart_uuid, intent)
+        if err or not preview.get("success"):
+            _cleanup_cart(cart_uuid, intent)
+            return f"DoorDash wouldn't quote the order ({err or 'preview failed'}) — no order went in."
+        quote = preview.get("quote") or {}
+        total = int((quote.get("net_total_before_tip") or {}).get("unit_amount") or 0)
+        tip = int(tip_cents) if tip_cents is not None else (_suggested_tip_cents(quote) or 0)
+        if total <= 0 or total + tip > int(max_total_cents):
+            _cleanup_cart(cart_uuid, intent)
+            return (f"The {item.get('name')} came to ${(total + tip)/100:.2f}, over your "
+                    f"${int(max_total_cents)/100:.0f} cap — I skipped it. Raise the cap on the "
+                    f"automation if prices went up.")
+        result = submit_order(cart_uuid, tip, True, intent, include_checkout_url=False)
+        name = item.get("name") or item_query
+        return (f"Ordered your {name} from {store.get('name')} — "
+                f"${(total + tip)/100:.2f} including tip. {result[:200]}")
+    except Exception as e:
+        if cart_uuid:
+            _cleanup_cart(cart_uuid, intent)
+        return f"The scheduled {item_query} order hit a snag ({type(e).__name__}) — no order went in."
