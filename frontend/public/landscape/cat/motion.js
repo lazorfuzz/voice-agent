@@ -23,18 +23,17 @@ function spring(speed) {
 const pulse = (t, duration) => t > 0 && t < duration ? sin(Math.PI * t / duration) ** 2 : 0
 
 // Angles in radians, distances in a 150 × 200 coordinate system.
-// Positive tail angles lift the chain from the sill, starting at the hip.
+// The tail curls up behind the haunch. A flick propagates out to the tip.
 export function tailPose(time, attention, flick) {
   const points = []
-  let x = 131, y = 184
+  let x = 107, y = 179
   for (let i = 0; i <= 32; i++) {
     const u = i / 32
-    const wave = sin(2.16 * time - u * 4) + .35 * sin(3.9 * time - u * 5)
-    const curl = .23 + .31 * wave + .38 * attention + .81 * pulse(flick - .35 * u, 1.2)
-    const angle = -.24 * (1 - smooth(u * 3)) + u ** 3 * curl + u ** 8 * (.33 + .87 * attention)
-    const r = 10.4 - 2.9 * u
-    points.push({ x, y, angle, r })
-    x -= 3.68 * Math.cos(angle)
+    const wave = .22 * sin(1.85*time - 4*u) + .08 * sin(3*time - 5*u)
+    const curl = 1.9 - attention + .9 * pulse(flick - .4*u, 1.3)
+    const angle = 1.62 * smooth(u / .55) + wave * u + curl * smooth((u - .58) / .42)
+    points.push({ x, y, r: 10 })
+    x += 3.68 * Math.cos(angle)
     y -= 3.68 * sin(angle)
   }
   return points
@@ -85,8 +84,8 @@ export function createMotion(random = Math.random) {
     const swivel = reduced ? 0 : pulse(time - twitch, .29) - .32 * pulse(time - twitch - .26, .21)
 
     return {
-      x: 64 + lean * 6 + 1.4 * sin(t * .85),
-      y: 49 - lean * 2 - .65 * breath + 1.7 * sin(t * 1.27) - 2 * nod - sound * 2,
+      x: 63 + lean * 8 + 1.4 * sin(t * .85),
+      y: 68 - lean * 3 - 1.15 * breath + 1.3 * sin(t * 1.27) - 3 * nod - sound * 2,
       yaw: mix(-1.31 + glance, .045 * sin(t * 1.25), look),
       pitch: -.06 + .065 * sin(t * .78) + .09 * nod + .06 * sound,
       roll: tip + .025 * sin(t * 1.42),
@@ -94,7 +93,8 @@ export function createMotion(random = Math.random) {
         + (side === s ? .47 : .06) * swivel - sound * .14,
       lids: 1 - max(blinkAmount, .22 * pulse(age, .36)),
       focus: (target - look) * .8 + .1 * sin(2.8 * t),
-      breath, lean,
+      breath, lean, sound,
+      sparkle: listening ? pulse(age - .21, .8) : 0,
       tail: tailPose(t, lean, reduced ? 10 : time - flick),
     }
   }

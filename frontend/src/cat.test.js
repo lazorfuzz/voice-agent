@@ -48,3 +48,14 @@ test('sound moves the ears while listening and reduced motion holds each pose', 
   assert.equal(still.yaw, loud(dt, true, 0, true).yaw)
   assert.ok(loud(dt, false, 0, true).yaw < -1)
 })
+
+test('listening sparkles once, with no effects on mute or reduced motion', () => {
+  const step = createMotion(() => .5)
+  const frames = Array.from({ length: 60 }, () => step(dt, true))
+  assert.ok(frames.some(p => p.sparkle > .95))
+  assert.equal(frames.at(-1).sparkle, 0)
+  for (let i = 0; i < 45; i++) {
+    assert.equal(step(dt, false).sparkle, 0)
+  }
+  assert.equal(step(dt, true, 0, true).sparkle, 0)
+})
