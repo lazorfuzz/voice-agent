@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { skyAt } from './sky.js'
 
 export function useSky() {
@@ -15,11 +15,13 @@ export function useSky() {
   return sky
 }
 
-export function Penthouse({ sky, listening }) {
+export function Penthouse({ sky, listening, analysers }) {
+  const cat = useRef(null)
+  useEffect(() => { cat.current.analysers = analysers }, [analysers])
   return (
     <div className="scenery" aria-hidden="true">
       <div className="view" style={{ '--gold': sky.gold, '--day': sky.day }}>
-        <div className={'cat' + (listening ? ' attentive' : '')} />
+        <kronik-cat class="cat" ref={cat} listening={listening ? "" : undefined} />
       </div>
     </div>
   )

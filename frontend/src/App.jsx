@@ -106,7 +106,7 @@ export default function App() {
   )
   return (
     <div className={'app' + (compact ? ' compact' : chat ? ' chatting' : '')}>
-      <Penthouse sky={sky} listening={listening} />
+      <Penthouse sky={sky} listening={listening} analysers={r.analysersRef} />
       <header>
         <div className="brand">Kronik
           {r.availability === 'signed out' ? <a href="/login">Sign in</a> :

@@ -32,7 +32,7 @@ body{
 .view,.view::before,.view::after{
   background-size:max(100%,calc(1.5 * var(--photo))) 100%;background-position:25% center;
 }
-.view::before,.view::after,.scenery::before,.scenery::after,.cat::before,.cat::after{
+.view::before,.view::after,.scenery::before,.scenery::after{
   content:"";position:absolute;inset:0;transition:opacity 3s linear
 }
 .view::before{background-image:url(./gold.webp);opacity:var(--gold,0)}
@@ -49,11 +49,7 @@ body{
   background:radial-gradient(ellipse 51% 5% at 55% 97%,#000,transparent);
   filter:drop-shadow(6px 4px 4px #06040766)
 }
-.cat::before,.cat::after{background:center bottom/contain no-repeat;transition:opacity .16s ease-out}
-.cat::before{background-image:url(./cat.webp)}
-.cat::after{background-image:url(./listen.webp);opacity:0}
-.cat.attentive::before{opacity:0}
-.cat.attentive::after{opacity:1}
+.cat canvas{position:absolute;left:-26.6667%;top:-10%;width:143.3333%;height:115%}
 @media(min-aspect-ratio:4/5){
   .scenery{--sill:65%;--photo:clamp(77dvh,60vw,89dvh)}
   .cat{right:16%;height:39%}
