@@ -18,6 +18,7 @@ export const landmarks = {
   sydney: [[-33.85678, 151.2153, 100, 0, 'opera']],
   taipei: [[25.03367, 121.56481, 46, 12, 'taipei']],
   nyc: [[40.713, -74.01319, 39, 5, 'wtc']],
+  london: [[51.500705, -0.124573, 12, 6, 'elizabeth']],
 }
 
 // Elevations are drawn in local metres, +y up. A single drawing per
@@ -49,6 +50,46 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
         if (day ? v > 0.9 : v < lit * 0.65) box(x, y + j, 3.1, 1.8, v < 0.14 ? cream : light)
       }
     }
+  }
+  if (name === 'elizabeth') {
+    const stone = day ? '#ffc986' : gold ? '#ff9c4d' : '#df9054'
+    const slate = day ? '#275774' : '#262041'
+    box(-8, 0, 16, 64, stone)
+    box(-8, 0, 5, 64, dark)
+    for (let x of [-8, -5.5, -3, -0.25, 2.5, 5.25, 8]) {
+      line([x, 0, x, 64], edge, 0.64)
+      for (let y = 2; y < 46; y += 6) box(x + 0.34, y, 0.55, 4.8, cream)
+    }
+    for (let y of [12, 24, 36, 46, 49, 61, 64]) {
+      box(-8.6, y, 17.2, 1.35, edge)
+      box(-8.6, y + 0.65, 17.2, 0.7, light)
+    }
+    // The two clock faces share the same hands, foreshortened on the south face.
+    for (const [x, width] of [[-5.5, 0.5], [2.5, 1]]) {
+      ctx.save()
+      ctx.translate(x, 55)
+      ctx.scale(width, 1)
+      box(-4.8, -4.5, 9.6, 9, edge)
+      if (!day) glow(0, 0, 12, '#ffc76088')
+      dot(0, 0, 4.15, light)
+      dot(0, 0, 3.65, '#fff4d9')
+      for (let i = 0; i < 12; i++) {
+        ctx.rotate(Math.PI / 6)
+        box(-0.16, 2.75, 0.32, 0.8, edge)
+      }
+      line([-1.7, 1.1, 0, 0, 2.35, 1.6], edge, 0.48)
+      ctx.restore()
+    }
+    poly([-8, 65, -4, 74, 4, 74, 8, 65], slate, edge, 0.6)
+    box(-4, 74, 8, 6, stone)
+    for (let x = -3.5; x < 4; x += 1.5) box(x, 74, 0.8, 5.6, edge)
+    poly([-5, 80, 0, 93, 5, 80], slate, edge, 0.65)
+    for (let s of [-1, 1]) {
+      line([8 * s, 70, 8 * s, 65, 4 * s, 74, 4 * s, 80, 0, 93], light, 0.57)
+      dot(8 * s, 70, 0.5, light)
+    }
+    line([0, 91, 0, 96], edge, 0.75)
+    dot(0, 96, 0.64, cream)
   }
   if (name === 'wtc') {
     tier(0, 60, 38, 38)
@@ -292,5 +333,74 @@ export function harbourBridge({ project, f, y, alt }, { box, line, dot, day, gol
     box(x - 13, v + 3, 17, P(t, 0)[1] - v - 3, day ? '#b58772' : gold ? '#e18560' : '#8c6681')
     for (let i = 0; i < 3; i++) box(x - 11 + 5 * i, v + 6, 2, 14, edge)
     box(x - 14, v + 1, 27, 2, lit)
+  }
+}
+
+// Seven arches along the mapped road between Westminster and the South Bank.
+export function westminsterBridge({ project, f, y, alt }, { line, dot, poly, day, gold, glow, rand }) {
+  const iron = day ? '#165566' : '#101833'
+  const trim = day ? '#67b79f' : gold ? '#f19550' : '#69baa2'
+  function span(t, height) {
+    const [u, d] = project(51.500912 - 0.000114 * t, -0.123575 + 0.003578 * t)
+    return [768 + (f * u) / d, y + (f * (alt - height)) / d]
+  }
+  // East front of the Palace of Westminster. Project the narrow Gothic bays
+  // and the two taller end pavilions over their mapped building footprints.
+  const stone = day ? '#d49c64' : gold ? '#914657' : '#504265'
+  const highlight = day ? '#ffe2a1' : gold ? '#ffb951' : '#efac60'
+  function front(t, h) {
+    const [u, d] = project(51.49956 + 0.00096 * t, -0.12398 + 0.0003 * t)
+    return [768 + (f * u) / d, y + ((alt - h) * f) / d]
+  }
+  function panel(a, b, lo, hi, paint) {
+    poly([...front(a, lo), ...front(b, lo), ...front(b, hi), ...front(a, hi)], paint)
+  }
+  for (let i = -8; i < 20; i++) {
+    const a = i / 20, b = (i + 1) / 20
+    const high = i < 3 || i >= 14
+    const h = high ? 39 : 30
+    panel(a, b, 4, h, stone)
+    for (let j = 0; j < 3; j++) {
+      const left = a + 0.006 + j * 0.014
+      for (let bottom = 8; bottom < h - 4; bottom += 7) {
+        const bright = rand() < 0.56
+        const pane = day ? '#285578' : bright ? '#ffba57' : iron
+        panel(left, left + 0.009, bottom, bottom + 4.8, pane)
+        panel(left, left + 0.009, bottom + 3, bottom + 3.45, iron)
+      }
+    }
+    for (const level of [6, 14, h - 2, h]) panel(a, b, level, level + 0.46, highlight)
+    const tip = h + (high ? 5 : 3)
+    panel(a, a + 0.004, 5, tip - 2, highlight)
+    poly([...front(a - 0.004, tip - 2), ...front(a + 0.002, tip), ...front(a + 0.009, tip - 2)], highlight)
+  }
+  line([...front(-0.4, 4), ...front(1, 4), ...span(0, 6)], iron, 13)
+  line([...front(-0.4, 6), ...front(1, 6), ...span(0, 8)], highlight, 2)
+  for (let j = 0; j < 75; j++) {
+    const [x, v] = front(rand(), 0)
+    const height = rand() * 94
+    line([x, v + height, x + 3 + 13 * rand(), v + height], highlight + '88', 1.5)
+  }
+  line([...span(-0.15, 9), ...span(0, 10)], iron, 11)
+  for (let i = 0; i < 7; i++) {
+    const t = i / 7
+    const scale = span(t, 0)[1] - span(t, 1)[1]
+    const arc = []
+    for (let j = 0; j <= 30; j++) {
+      const h = 1.8 + 6.2 * Math.sqrt(1 - (j / 15 - 1) ** 2)
+      const a = t + j / 210
+      arc.push(...span(a, h))
+      line([...span(a, h), ...span(a, 10)], iron, scale * 0.58)
+    }
+    line(arc, iron, scale * 1.5)
+    line(arc, trim, scale * 0.48)
+    line([...span(t, 0), ...span(t, 9)], iron, 4 * scale)
+    line([...span(t, 0), ...span(t, 8)], day ? '#ae977b' : '#614463', 2.5 * scale)
+    line([...span(t, 10), ...span(t + 1 / 7, 10)], iron, 3 * scale)
+    line([...span(t, 11), ...span(t + 1 / 7, 11)], trim, 0.5 * scale)
+    line([...span(t, 10), ...span(t, 15)], iron, 0.55 * scale)
+    const [x, v] = span(t, 15)
+    if (!day) glow(x, v, 6 * scale, '#ffae3877')
+    dot(x, v, 0.75 * scale, '#ffe393')
   }
 }

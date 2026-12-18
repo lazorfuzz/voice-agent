@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { createCanvas, Path2D } from '@napi-rs/canvas'
 import { views, camera } from './views.mjs'
 import { mapData } from './map.mjs'
-import { landmarks, landmark, harbourBridge } from './landmarks.mjs'
+import { landmarks, landmark, harbourBridge, westminsterBridge } from './landmarks.mjs'
 
 const W = 1536,
   H = 1024
@@ -17,6 +17,7 @@ for (const city of cities.length ? cities : Object.keys(views)) {
     return { u, d, r, g, name }
   })
   if (city === 'sydney') special.push({ d: 1210, u: 0, r: 0, name: 'bridge' })
+  if (city === 'london') special.push({ d: 233, u: 0, r: 0, name: 'westminster' })
   const buildings = Array.from(features('building')).filter(
     ({ u, d, p }) => p.render_height > 1 && !special.some((q) => Math.hypot(q.u - u, q.d - d) < q.r),
   )
@@ -166,7 +167,7 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       y = hy + rand() * 300
     box(x, y, rand() * 32, 0.35 + rand() * 1.25, rand() > 0.4 ? '#a9ccff38' : '#0b164055')
   }
-  const shore = ['sf', 'nyc', 'hongkong', 'sydney'].includes(city)
+  const shore = ['sf', 'nyc', 'hongkong', 'sydney', 'london'].includes(city)
   if (city === 'amsterdam') {
     for (let i = 0; i < 390; i++) {
       const x = 301 + rand() * 300,
@@ -217,6 +218,10 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     const scale = f / d,
       cx = 768 + u * scale
     if (d < 10 || cx < -150 || cx > W + 150) continue
+    if (name === 'westminster') {
+      westminsterBridge({ project, f, y: hy, alt }, { line, dot, poly, day, gold, glow, rand })
+      continue
+    }
     if (name === 'bridge') {
       harbourBridge({ project, f, y: hy, alt }, { box, line, dot, day, gold })
       continue

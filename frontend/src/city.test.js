@@ -37,12 +37,12 @@ function tab(blocked = false) {
   }
 }
 
-test('each round visits all nine cities and avoids back-to-back repeats', () => {
+test('each round visits every city and avoids back-to-back repeats', () => {
   const load = tab()
-  const all = ['sf', 'tokyo', 'osaka', 'hongkong', 'paris', 'amsterdam', 'sydney', 'taipei', 'nyc'].sort()
+  const all = ['sf', 'tokyo', 'osaka', 'hongkong', 'paris', 'amsterdam', 'sydney', 'taipei', 'nyc', 'london'].sort()
   let last
   for (let round = 0; round < 3; round++) {
-    const cities = Array.from({ length: 9 }, () => load().slug)
+    const cities = Array.from({ length: all.length }, () => load().slug)
     assert.notEqual(last, cities[0])
     last = cities.at(-1)
     assert.deepEqual(cities.sort(), all)
