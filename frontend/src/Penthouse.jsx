@@ -1,0 +1,26 @@
+import { useEffect, useState } from 'react'
+import { skyAt } from './sky.js'
+
+export function useSky() {
+  const [sky, setSky] = useState(() => skyAt(new Date()))
+  useEffect(() => {
+    const refresh = () => setSky(skyAt(new Date()))
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+  return sky
+}
+
+export function Penthouse({ sky, listening }) {
+  return (
+    <div className="scenery" aria-hidden="true">
+      <div className="view" style={{ '--gold': sky.gold, '--day': sky.day }}>
+        <div className={'cat' + (listening ? ' attentive' : '')} />
+      </div>
+    </div>
+  )
+}

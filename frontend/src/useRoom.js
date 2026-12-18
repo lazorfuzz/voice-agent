@@ -15,7 +15,7 @@ const VOICES_URL = sameOrigin ? '/voices' : 'http://127.0.0.1:8790/voices'
 const VOICE_PREVIEW_URL = sameOrigin ? '/voice_preview' : 'http://127.0.0.1:8790/voice_preview'
 // Frequently-used chat commands (server-tracked) for the home-screen pills.
 const COMMANDS_URL = sameOrigin ? '/commands' : 'http://127.0.0.1:8790/commands'
-const _NGROK = { 'ngrok-skip-browser-warning': 'true' }
+const _NGROK = sameOrigin ? { 'ngrok-skip-browser-warning': 'true' } : {}
 // Ring live-view WebRTC broker (WebSocket signalling + ICE servers).
 const LIVE_ICE_URL = sameOrigin ? '/live/ice' : 'http://127.0.0.1:8791/live/ice'
 const _wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -29,6 +29,7 @@ const ENROLL_TAKE_SECONDS = 6
 
 export function useRoom() {
   const [connected, setConnected] = useState(false)
+  const [agentState, setAgentState] = useState('')
   const [sending, setSending] = useState(false)
   const [availability, setAvailability] = useState('checking')
   const [cameraError, setCameraError] = useState('')
@@ -172,6 +173,7 @@ export function useRoom() {
   const teardown = useCallback(() => {
     releaseWakeLock()
     setConnected(false)
+    setAgentState('')
     setConnecting(false)
     setMuted(false)
     analysersRef.current = { you: null, agent: null }
@@ -227,11 +229,25 @@ export function useRoom() {
       if (!res.ok) throw new Error('Voice service unavailable')
       const { token, url, iceServers } = await res.json()
       // Behind a TLS proxy (Caddy/ngrok) reach LiveKit same-origin; direct ws on localhost dev.
-      const lkUrl = (location.protocol === 'https:') ? `wss://${location.host}` : url
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+      const lkUrl = location.protocol === 'https:' ? `wss://${location.host}`
+        : loopback ? 'ws://127.0.0.1:7880' : url
       const connectOpts = (iceServers && iceServers.length) ? { rtcConfig: { iceServers } } : undefined
 
       const room = new Room({ adaptiveStream: true, dynacast: true })
       roomRef.current = room
+      // The agent may have joined before this client. Read the initial snapshot
+      // as well as subsequent turns, and ignore events from a previous call.
+      const syncAgent = () => {
+        if (roomRef.current !== room) return
+        const agent = [...room.remoteParticipants.values()].find(p => p.isAgent)
+        // Older participants (including Gemma) don't publish agent state.
+        setAgentState(agent?.attributes['lk.agent.state'] ||
+          (agent || personaRef.current === '__gemma__' ? 'listening' : 'initializing'))
+      }
+      room.on(RoomEvent.ParticipantAttributesChanged, syncAgent)
+      room.on(RoomEvent.ParticipantConnected, syncAgent)
+      room.on(RoomEvent.ParticipantDisconnected, syncAgent)
       if (personaRef.current === '__gemma__') {
         room.registerTextStreamHandler('lk.transcription', onGemmaTranscription)
       } else {
@@ -259,6 +275,7 @@ export function useRoom() {
       })
 
       await room.connect(lkUrl, token, connectOpts)
+      syncAgent()
 
       const deviceId = selectedMicRef.current && selectedMicRef.current !== 'default'
         ? selectedMicRef.current : undefined
@@ -305,7 +322,7 @@ export function useRoom() {
     try {
       const res = await fetch(CHAT_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
+        headers: { 'Content-Type': 'application/json', ..._NGROK },
         body: JSON.stringify({ messages: history, persona: personaRef.current }),
       })
       if (!res.ok) throw new Error('Chat unavailable')
@@ -361,7 +378,7 @@ export function useRoom() {
   /* ---------- speaker enrollment (ambient voice gate) ---------- */
   const fetchEnrolled = useCallback(async () => {
     try {
-      const r = await fetch(ENROLLED_URL, { headers: { 'ngrok-skip-browser-warning': 'true' } })
+      const r = await fetch(ENROLLED_URL, { headers: _NGROK })
       const d = await r.json()
       setEnrolled(d.speakers || [])
     } catch (e) { /* server may be offline */ }
@@ -391,7 +408,7 @@ export function useRoom() {
         setEnrollLabel(ENROLL_TAKES > 1 ? `Saving take ${take}/${ENROLL_TAKES}…` : 'Saving…')
         const r = await fetch(`${ENROLL_URL}?name=${encodeURIComponent(nm)}`, {
           method: 'POST', body: new Blob(chunks, { type: 'audio/webm' }),
-          headers: { 'Content-Type': 'application/octet-stream', 'ngrok-skip-browser-warning': 'true' },
+          headers: { 'Content-Type': 'application/octet-stream', ..._NGROK },
         })
         const d = await r.json()
         if (d.error) { alert('Enroll failed: ' + d.error); break }
@@ -414,7 +431,7 @@ export function useRoom() {
   const deleteSpeaker = useCallback(async (name) => {
     try {
       const r = await fetch(`${ENROLL_URL}?name=${encodeURIComponent(name)}`, {
-        method: 'DELETE', headers: { 'ngrok-skip-browser-warning': 'true' } })
+        method: 'DELETE', headers: _NGROK })
       const d = await r.json()
       setEnrolled(d.speakers || [])
     } catch (e) { /* ignore */ }
@@ -607,7 +624,7 @@ export function useRoom() {
   }, [populateMics, acquireWakeLock, fetchPersonas, fetchVoices, fetchCommands])
 
   return {
-    connected, connecting, status, messages, mics, selectedMic, muted, analysersRef,
+    connected, connecting, agentState, status, messages, mics, selectedMic, muted, analysersRef,
     persona, setPersona, personaList, voices, savePersona, deletePersona,
     previewVoice, previewingVoice,
     ambient, setAmbient,

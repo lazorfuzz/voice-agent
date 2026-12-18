@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-// The same sun becomes a compact meter during a call. Read the audio nodes
+// Display a compact meter during a call. Read the audio nodes
 // directly to keep the transcript out of the animation loop.
 const heights = [7, 19, 32, 20, 44, 26, 14, 23, 7]
 export default function Presence({ analysersRef, connected, muted }) {
@@ -32,7 +32,7 @@ export default function Presence({ analysersRef, connected, muted }) {
     return () => cancelAnimationFrame(frame)
   }, [analysersRef, connected, muted])
 
-  return <span className="sun" aria-hidden="true">
+  return <span className="meter" aria-hidden="true">
     <svg ref={wave} key={String(connected)} viewBox="0 -28 64 56" stroke="currentColor" strokeWidth="4.4" strokeLinecap="round">
       {heights.map((h, i) => <line key={i} x1={4+i*7} x2={4+i*7} y1={-h/2} y2={h/2} />)}
     </svg>

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUp, Cat, CirclePlus, Ellipsis, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
-  Settings, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight,
+  ArrowUp, Cat, CirclePlus, AudioLines, Keyboard, Maximize2, Minimize2, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
+  SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight,
 } from 'lucide-react'
 import { useRoom } from './useRoom.js'
 import Presence from './Presence.jsx'
 import Preferences from './Preferences.jsx'
+import { Penthouse, useSky } from './Penthouse.jsx'
 
 function Dialog({ title, close, children }) {
   const ref = useRef(null)
@@ -50,28 +51,13 @@ function commandList(commands) {
   return [...items.values()]
 }
 
-function Shortcuts({ commands, send, more }) {
-  if (!commands.length) return null
-  return (
-    <nav className="shortcuts" aria-label="Frequent commands">
-      {commands.slice(0, 3).map(({ text, label }) => {
-        const Icon = shortcut(text)
-        return <button key={text} onClick={() => send(text)} title={label}><Icon /><span>{label}</span></button>
-      })}
-      {commands.length > 2 && (
-        <button className="more" aria-label="All commands" title="All commands" onClick={more}><Ellipsis /></button>
-      )}
-    </nav>
-  )
-}
-
-function Transcript({ messages, who }) {
+function Transcript({ messages, who, compact }) {
   const scroll = useRef(null)
   const follow = useRef(true)
   useEffect(() => {
     const el = scroll.current
     if (follow.current || !messages.at(-1)?.isAgent) el.scrollTop = el.scrollHeight
-  }, [messages])
+  }, [messages, compact])
   return (
     <main ref={scroll} className="thread" aria-label="Conversation" role="log"
       onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64 }}>
@@ -87,48 +73,58 @@ function Transcript({ messages, who }) {
 
 export default function App() {
   const r = useRoom()
+  const sky = useSky()
   const [draft, setDraft] = useState('')
+  const [typing, setTyping] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState('')
   const who = r.persona === '__gemma__' ? 'Gemma Ears' : r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
   const commands = commandList(r.cmdPills)
   const chat = r.messages.length > 0
-  const callStatus = r.muted ? 'Muted' : r.ambient ? 'Ambient mode' : 'Listening'
+  const compact = chat && r.connected && !expanded
+  const composing = typing || (chat && !compact)
+  const listening = r.connected && !r.muted && r.agentState === 'listening'
+  const callStatus = r.muted ? 'Muted' : listening ? (r.ambient ? 'Ambient mode' : 'Listening')
+    : ({ speaking:'Speaking', thinking:'Thinking', initializing:'Getting ready', idle:'Ready' })[r.agentState] || 'Connected'
   const error = r.status.state === 'error' ? r.status.text : r.cameraError
   const close = () => setPanel('')
   const send = text => {
     if (!text.trim() || r.sending) return
     r.sendChatMessage(text.trim())
     setDraft('')
+    setTyping(false)
     close()
   }
-  const presence = <Presence analysersRef={r.analysersRef} connected={r.connected} muted={r.muted} />
-  const start = (
-    <button className="primary start" disabled={r.connecting} onClick={r.connect}>
-      <Mic /> {r.connecting ? 'Connecting…' : 'Start talking'}
-    </button>
-  )
-  const controls = (
-    <div className="controls">
-      <button className="circle mute" aria-label={r.muted ? 'Unmute microphone' : 'Mute microphone'}
-        title={r.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={r.toggleMute}>
-        {r.muted ? <MicOff /> : <Mic />}
-      </button>
-      <button className="primary hangup" onClick={r.disconnect}><PhoneOff /> End call</button>
-    </div>
+  const start = () => {
+    setExpanded(false)
+    setTyping(false)
+    r.connect()
+  }
+  const keyboard = (
+    <button className="keyboard" aria-label="Type a message" title="Type a message"
+      onClick={() => setTyping(true)}><Keyboard /></button>
   )
   return (
-    <div className={'app' + (chat ? ' chatting' : '')}>
-      <div className="scenery" />
+    <div className={'app' + (compact ? ' compact' : chat ? ' chatting' : '')}>
+      <Penthouse sky={sky} listening={listening} />
       <header>
-        <div className="brand">Kronik</div>
-        <div className="actions">
+        <div className="brand">Kronik
           {r.availability === 'signed out' ? <a href="/login">Sign in</a> :
-            <span className={'status ' + r.availability} role="status">{r.availability}</span>}
-          {chat && !r.connected && (
+            <span className={'status ' + r.availability} role="status" title={r.availability}>
+              <span>{r.availability}</span>
+            </span>}
+        </div>
+        <div className="actions">
+          {chat && (r.connected ?
+            <button className="circle" aria-label={compact ? 'Expand conversation' : 'Show skyline'}
+              title={compact ? 'Expand conversation' : 'Show skyline'}
+              onClick={() => { setExpanded(!expanded); setTyping(false) }}>
+              {compact ? <Maximize2 /> : <Minimize2 />}
+            </button> :
             <button className="circle" disabled={r.sending || r.connecting} aria-label="New chat" title="New chat"
               onClick={() => setPanel('New chat')}><SquarePen /></button>
           )}
-          <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><Settings /></button>
+          <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><SlidersHorizontal /></button>
         </div>
       </header>
 
@@ -142,11 +138,9 @@ export default function App() {
         </section>
       )}
 
-      {chat ? <Transcript messages={r.messages} who={who} /> : (
+      {chat ? <Transcript messages={r.messages} who={who} compact={compact} /> : (
         <main className="welcome">
-          {presence}
-          <h1>{r.connected ? callStatus : <>How can I <em>help?</em></>}</h1>
-          {r.connected ? controls : start}
+          <h1>Good {sky.greeting},<br /><em>Leon.</em></h1>
           {(who !== 'Kronik' || r.ambient) && <button className="personaNote" onClick={() => setPanel('Settings')}>
             {r.ambient ? 'Say “Hey ' + who + '” during calls' : 'Talking with ' + who}
           </button>}
@@ -157,31 +151,72 @@ export default function App() {
         {error && <div role="alert" className="notice">{error}
           <button className="circle" aria-label="Dismiss" onClick={r.dismissError}><X /></button>
         </div>}
-        {!chat && !r.connected && !r.connecting && (
-          <Shortcuts commands={commands} send={send} more={() => setPanel('Frequent commands')} />
-        )}
-        {chat && r.connected && <div className="callBar">
-          {presence}<span role="status">{callStatus}</span>{controls}
+        {!chat && !r.connected && !composing && <>
+          <nav className="shortcuts" aria-label="Quick actions">
+            <button onClick={() => send('Turn off all the lights')}><Lightbulb />Lights off</button>
+            <button onClick={() => setPanel('Feed cat')}><Cat />Feed cat</button>
+            <button onClick={() => setPanel('Set temp')}><Thermometer />Set temp</button>
+          </nav>
+          <div className="launch">
+            <button className="primary start" disabled={r.connecting} onClick={start}>
+              <AudioLines /> <span>{r.connecting ? 'Connecting…' : 'Talk to ' + who}</span>
+            </button>
+            {keyboard}
+          </div>
+        </>}
+        {r.connected && <div className="callBar">
+          <Presence analysersRef={r.analysersRef} connected muted={r.muted} />
+          <span role="status">{callStatus}</span>
+          <button className="circle mute" aria-label={r.muted ? 'Unmute microphone' : 'Mute microphone'}
+            title={r.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={r.toggleMute}>
+            {r.muted ? <MicOff /> : <Mic />}
+          </button>
+          <button className="primary hangup" onClick={r.disconnect}><PhoneOff /> End call</button>
+          {!composing && keyboard}
         </div>}
-        <form className="composer" onSubmit={e => { e.preventDefault(); send(draft) }}>
+        {composing && <form className="composer" onSubmit={e => { e.preventDefault(); send(draft) }}>
+          {(!chat || compact) && <button type="button" className="circle" aria-label="Close keyboard"
+            onClick={() => setTyping(false)}><X /></button>}
           <input aria-label="Message" placeholder={`Message ${who}…`} value={draft} autoComplete="off"
+            autoFocus={typing} onKeyDown={e => { if (e.key === 'Escape') setTyping(false) }}
             onChange={e => setDraft(e.target.value)} enterKeyHint="send" />
           {chat && !r.connected && <button type="button" className="circle" aria-label="Start talking"
-            onClick={r.connect} disabled={r.connecting} title="Start talking"><Mic /></button>}
+            onClick={start} disabled={r.connecting} title="Start talking"><Mic /></button>}
           <button className="circle send" type="submit" disabled={!draft.trim() || r.sending} aria-label="Send"><ArrowUp /></button>
-        </form>
+        </form>}
       </footer>
 
       {panel && <Dialog title={panel} close={close}>
-        {panel === 'Settings' && <Preferences r={r} who={who} close={close} />}
+        {panel === 'Settings' && <>
+          {commands.length > 0 && <button className="sheetAction" onClick={() => setPanel('Frequent commands')}>
+            <Sparkles />Frequent commands<ChevronRight />
+          </button>}
+          <Preferences r={r} who={who} close={close} />
+        </>}
         {panel === 'Frequent commands' && commands.map(({ text, label }) => {
           const Icon = shortcut(text)
-          return <button key={text} className="command" onClick={() => send(text)}><Icon />{label}<ChevronRight /></button>
+          return <button key={text} className="command" disabled={r.sending} onClick={() => send(text)}><Icon />{label}<ChevronRight /></button>
         })}
+        {panel === 'Set temp' && <form className="temperature" onSubmit={e => {
+          e.preventDefault()
+          send(`Set the thermostat to ${e.currentTarget.elements.temp.value} degrees Fahrenheit`)
+        }}>
+          <label>Target temperature (°F)
+            <input type="number" name="temp" className="formInput" inputMode="numeric" required placeholder="72" />
+          </label>
+          <button className="primary" type="submit">Set temperature</button>
+        </form>}
+        {panel === 'Feed cat' && <>
+          <p>Dispense 2 portions from the feeder?</p>
+          <div className="btnRow">
+            <button className="primary" onClick={() => send('Feed the cat 2 portions')}><Cat />Feed cat</button>
+            <button className="linkBtn" onClick={close}>Cancel</button>
+          </div>
+        </>}
         {panel === 'New chat' && <>
           <p>Clear the current conversation from this screen?</p>
           <div className="btnRow">
-            <button className="primary" onClick={() => { r.clearChat(); close() }}><CirclePlus />New chat</button>
+            <button className="primary" onClick={() => { r.clearChat(); setTyping(false); close() }}><CirclePlus />New chat</button>
             <button className="linkBtn" onClick={close}>Cancel</button>
           </div>
         </>}
