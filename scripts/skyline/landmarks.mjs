@@ -19,6 +19,14 @@ export const landmarks = {
   taipei: [[25.03367, 121.56481, 46, 12, 'taipei']],
   nyc: [[40.713, -74.01319, 39, 5, 'wtc']],
   london: [[51.500705, -0.124573, 12, 6, 'elizabeth']],
+  montreal: [
+    [45.508482, -73.54866, 12, 8, 'grandeRoue'],
+    [45.512245, -73.545699, 8, 8, 'quayClock'],
+    [45.50895, -73.551507, 12, 15, 'bonsecours'],
+    [45.50066, -73.561874, 23, 19, 'bourse'],
+    [45.501579, -73.568665, 24, 38, 'villeMarie'],
+    [45.508839, -73.587901, 0, 220, 'montRoyal'],
+  ],
 }
 
 // Elevations are drawn in local metres, +y up. A single drawing per
@@ -50,6 +58,93 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
         if (day ? v > 0.9 : v < lit * 0.65) box(x, y + j, 3.1, 1.8, v < 0.14 ? cream : light)
       }
     }
+  }
+  if (name === 'quayClock') {
+    const ivory = day ? '#fff6e0' : gold ? '#ffdab0' : '#abbadb'
+    poly([-5, 0, -4, 32, 4, 32, 5, 0], ivory, edge, 0.35)
+    poly([2.3, 0, 1.6, 32, 4, 32, 5, 0], mid)
+    for (let x = -3; x <= 0; x += 1.25) box(x, 6, 0.42, 19, mid)
+    for (const y of [0, 4, 31, 39]) {
+      box(-5, y, 10, 1, edge)
+      box(-5, y + 0.4, 10, 0.6, ivory)
+    }
+    box(-4.2, 32, 8.4, 7, ivory)
+    dot(-0.65, 35.5, 3.1, edge)
+    dot(-0.65, 35.5, 2.65, cream)
+    line([-2.2, 36.7, -0.65, 35.5, 0.6, 36], edge, 0.38)
+    box(-2.5, 40, 5, 2.6, mid)
+    for (let x = -2; x <= 2; x++) box(x, 40, 0.4, 2.5, ivory)
+    poly([-3, 42.5, 0, 45, 3, 42.5], ivory, edge, 0.28)
+  }
+  if (name === 'bonsecours') {
+    const silver = day ? '#dceafa' : gold ? '#e5ac94' : '#9eb0d3'
+    box(-75, 0, 150, 13, day ? '#e7c799' : mid)
+    poly([-78, 13, -69, 20, 69, 20, 78, 13], silver, edge, 0.9)
+    for (let x = -73; x < 73; x += 4) {
+      box(x, 1, 2, 5, edge)
+      box(x, 8, 2, 4, day ? dark : light)
+    }
+    box(-11, 0, 22, 26, silver)
+    for (let x = -9; x <= 8; x += 3) box(x, 2, 2, 22, dark)
+    dot(0, 29, 10, silver)
+    box(-10, 25, 20, 5, silver)
+    for (let x = -8; x <= 8; x += 4) line([x, 26, x * 0.9, 33, x * 0.45, 38], mid, 0.9)
+    box(-12, 25, 24, 1, edge)
+    box(-2, 38, 4, 5, silver)
+    line([0, 43, 0, 47], edge, 0.8)
+  }
+  if (name === 'grandeRoue') {
+    // The wheel runs nearly north-south (OSM way 1097403710). Its rim is
+    // foreshortened from this viewpoint on the river.
+    const enamel = day ? '#fdf5e7' : '#e2edff'
+    const led = day ? '#487ca5' : gold ? '#ffbd93' : '#8fdfff'
+    const rim = (i, radius) => {
+      const a = (Math.PI * 2 * i) / 42
+      return [0.82 * radius * Math.cos(a), 31 + radius * Math.sin(a)]
+    }
+    box(-20, 0, 40, 3, dark)
+    box(-19, 2, 38, 1, light)
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 42; i++) {
+        const [x, y] = rim(i, 27)
+        const dx = side * 1.05
+        const [u, v] = rim(i + 1, 27)
+        line([dx + x, y, dx + u, v], side < 0 ? edge : enamel, 0.86)
+        if (side > 0) continue
+        line([x - 1, y, u + 1, v, x + 1, y, x - 1, y], led, 0.44)
+        line([0, 31, x, y], enamel + 'bd', 0.28)
+        box(x - 1.15, y - 1.25, 2.3, 2.1, edge)
+        box(x - 0.89, y - 0.8, 1.78, 1.2, i % 3 ? led : light)
+      }
+      line([side * 12, 2, 0, 31], edge, 2.2)
+      line([side * 12, 2, 0, 31], enamel, 1.35)
+    }
+    dot(0, 31, 2.5, edge)
+    dot(0, 31, 1.8, led)
+    dot(0, 31, 1, cream)
+    if (!day) glow(0, 31, 12, '#79dfff66')
+  }
+  if (name === 'montRoyal') {
+    for (const segment of [[0, 0, 0, 30], [-5, 21, 5, 21]]) {
+      line(segment, edge, 4)
+      line(segment, day ? dark : '#fff6d3', 2.2)
+    }
+    if (!day) glow(0, 21, 20, '#fffbea50')
+  }
+  if (name === 'bourse') {
+    tier(0, 190, 26, 26, dark, glass)
+    for (const y of [59, 120, 183]) box(-26, y, 52, 6, edge)
+    for (const x of [-26, 7, 24]) {
+      box(x, 0, 3, 190, mid)
+      point(x, 190)
+    }
+  }
+  if (name === 'villeMarie') {
+    tier(0, 184, 32, 32)
+    for (let x = -32; x <= 32; x += 4) box(x, 0, 1.2, 184, glint)
+    box(-32, 181, 64, 4, cream)
+    box(-12, 185, 24, 3, mid)
+    point(0, 188)
   }
   if (name === 'elizabeth') {
     const stone = day ? '#ffc986' : gold ? '#ff9c4d' : '#df9054'

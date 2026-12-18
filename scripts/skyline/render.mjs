@@ -141,6 +141,9 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     )
   }
   if (city === 'amsterdam') box(0, 640, W, 200, gradient(640, 165, [hill, glass, edge]))
+  if (city === 'montreal') {
+    box(0, 590, W, 255, gradient(590, 205, [hill, day ? '#418981' : gold ? '#622f53' : '#252c52', edge]))
+  }
   const surface = gradient(hy, 208, [haze, waterColor, edge])
   ctx.save()
   ctx.beginPath()
@@ -167,7 +170,7 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       y = hy + rand() * 300
     box(x, y, rand() * 32, 0.35 + rand() * 1.25, rand() > 0.4 ? '#a9ccff38' : '#0b164055')
   }
-  const shore = ['sf', 'nyc', 'hongkong', 'sydney', 'london'].includes(city)
+  const shore = ['sf', 'nyc', 'hongkong', 'sydney', 'london', 'montreal'].includes(city)
   if (city === 'amsterdam') {
     for (let i = 0; i < 390; i++) {
       const x = 301 + rand() * 300,
@@ -193,6 +196,27 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     }
   }
   ctx.restore()
+  if (city === 'montreal') {
+    // Clock Tower Quay runs along the river's edge in front of the wheel.
+    const quay = (t, h) => {
+      const [u, d] = project(45.508666 + 0.003388 * t, -73.546665 + 0.000987 * t)
+      return [768 + (f * u) / d, hy + ((alt - h) * f) / d]
+    }
+    poly([...quay(0, 0), ...quay(1, 0), ...quay(1, 7), ...quay(0, 7)], edge)
+    line([...quay(0, 7), ...quay(1, 7)], day ? '#f2d4a6' : '#ba7e68', 2)
+    for (let i = 0; i <= 18; i++) {
+      const [x, y] = quay(i / 18, 11)
+      const [, base] = quay(i / 18, 0)
+      const k = (base - y) / 11
+      line([x, y, x, y + 4 * k], edge, k * 0.45)
+      dot(x, y, 0.6 * k, light)
+      if (!day) glow(x, y, 5 * k, '#ffb343aa')
+      for (let j = 0; j < 30; j++) {
+        const depth = rand()
+        box(x - 9 + rand() * 12, base + depth * 95, 3 + rand() * 9, 1.3, light + (depth > 0.4 ? '48' : '99'))
+      }
+    }
+  }
   if (city === 'amsterdam') {
     // Quays along the Prinsengracht. Place the lamps in street space.
     for (let side of [-1, 1]) {
