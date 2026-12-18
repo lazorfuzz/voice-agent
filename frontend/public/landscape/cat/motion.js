@@ -1,4 +1,4 @@
-const { sin, exp, min, max } = Math
+const { sin, cos, exp, min, max } = Math
 const clamp = x => max(0, min(1, x))
 const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x))
 const mix = (a, b, t) => a + (b - a) * t
@@ -23,17 +23,17 @@ function spring(speed) {
 const pulse = (t, duration) => t > 0 && t < duration ? sin(Math.PI * t / duration) ** 2 : 0
 
 // Angles in radians, distances in a 150 × 200 coordinate system.
-// The tail curls up behind the haunch. A flick propagates out to the tip.
+// The tail rests on the sill. Only the last few joints lift on a flick.
 export function tailPose(time, attention, flick) {
   const points = []
-  let x = 107, y = 179
+  let x = 130, y = 181
   for (let i = 0; i <= 32; i++) {
     const u = i / 32
-    const wave = .22 * sin(1.85*time - 4*u) + .08 * sin(3*time - 5*u)
-    const curl = 1.9 - attention + .9 * pulse(flick - .4*u, 1.3)
-    const angle = 1.62 * smooth(u / .55) + wave * u + curl * smooth((u - .58) / .42)
-    points.push({ x, y, r: 10 })
-    x += 3.68 * Math.cos(angle)
+    const wave = .17 * sin(1.4*time - 3*u)
+    const curl = .2 + wave + .36 * attention + .84 * pulse(flick - .45*u, 1.85)
+    const angle = -.27 * (1 - smooth(u*2.6)) + u**4 * curl + u**9 * .26
+    points.push({ x, y, r: 8 })
+    x -= 3.68 * cos(angle)
     y -= 3.68 * sin(angle)
   }
   return points
@@ -49,9 +49,9 @@ export function createMotion(random = Math.random) {
     time += reduced ? 0 : dt
     if (listening !== wasListening) {
       wasListening = listening
-      lastTurn = flick = time
+      lastTurn = time
       nextBlink = time + 2 + random() * 2
-      nextFlick = time + 4 + random() * 5
+      nextFlick = time + 5 + random() * 7
     }
     if (time >= nextBlink) {
       blink = time
@@ -59,7 +59,7 @@ export function createMotion(random = Math.random) {
     }
     if (time >= nextFlick) {
       flick = time
-      nextFlick = time + 4 + random() * 6
+      nextFlick = time + 6 + random() * 7
     }
     if (time >= nextTwitch || (listening && volume > .14 && time - lastSound > 1.4)) {
       if (listening) lastSound = time
@@ -75,26 +75,25 @@ export function createMotion(random = Math.random) {
     const perk = ears(target, dt, reduced)
     const sound = energy(listening && !reduced ? volume : 0, dt, reduced)
     const breath = sin(t * 2.04 + .25 * sin(.93 * t))
-    const glance = sin(.91 * t) * .14 + sin(1.62 * t) * .09 + .55 * pulse(t % 17 - 7, 3.6)
+    const glance = sin(.7 * t) * .09 + .28 * pulse(t % 17 - 7, 3.6)
     const age = reduced ? 10 : time - lastTurn
-    const nod = pulse(age, .55)
-    const tip = tilt(target * (-.2 + .08 * sin(1.7 * t) + .16 * sound), dt, reduced)
+    const nod = pulse(age, .7)
+    const tip = tilt(target * (-.09 + .018 * sin(1.3 * t) + .05 * sound), dt, reduced)
     const elapsed = reduced ? 10 : time - blink
     const blinkAmount = smooth(elapsed / .12) * (1 - smooth((elapsed - .17) / .24))
     const swivel = reduced ? 0 : pulse(time - twitch, .29) - .32 * pulse(time - twitch - .26, .21)
 
     return {
-      x: 63 + lean * 8 + 1.4 * sin(t * .85),
-      y: 68 - lean * 3 - 1.15 * breath + 1.3 * sin(t * 1.27) - 3 * nod - sound * 2,
-      yaw: mix(-1.31 + glance, .045 * sin(t * 1.25), look),
+      x: 62 + lean * 5 + .6 * sin(t * .85),
+      y: 54 - lean * 2 - .6 * breath + .5 * sin(t) - nod - sound,
+      yaw: mix(-1.36 + glance, .045 * sin(t * 1.25), look),
       pitch: -.06 + .065 * sin(t * .78) + .09 * nod + .06 * sound,
       roll: tip + .025 * sin(t * 1.42),
-      ear: s => .32 - .13 * perk - .12 * nod + .04 * sin(t * 2 + s)
-        + (side === s ? .47 : .06) * swivel - sound * .14,
+      ear: s => .31 - .11 * perk - .06 * nod + .018 * sin(t * 2 + s)
+        + (side === s ? .23 : .025) * swivel - sound * .14,
       lids: 1 - max(blinkAmount, .22 * pulse(age, .36)),
       focus: (target - look) * .8 + .1 * sin(2.8 * t),
-      breath, lean, sound,
-      sparkle: listening ? pulse(age - .21, .8) : 0,
+      breath,
       tail: tailPose(t, lean, reduced ? 10 : time - flick),
     }
   }
