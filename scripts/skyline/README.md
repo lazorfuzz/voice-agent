@@ -20,7 +20,7 @@ Each row in `views.mjs` specifies a virtual camera and a target in WGS84. The be
 | Taipei | From the southeast toward Taipei 101 |
 | New York City | Across the Hudson toward One World Trade Center |
 | London | Across the Thames toward Elizabeth Tower and Westminster Bridge |
-| Montréal | Across the St. Lawrence toward La Grande Roue, downtown and Mount Royal |
+| Melbourne | Looking west along the Yarra past Princes Bridge toward Southbank |
 
 Building footprints, water and park boundaries come from [OpenFreeMap](https://openfreemap.org/) / [© OpenMapTiles](https://openmaptiles.org/) / [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under ODbL. Elevations use [Mapzen Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). See the public [credits](../../frontend/public/landscape/credits.html).
 

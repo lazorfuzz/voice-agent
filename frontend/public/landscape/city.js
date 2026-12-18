@@ -4,7 +4,7 @@
   const cities = {
     sf: 'San Francisco', tokyo: 'Tokyo', osaka: 'Osaka', hongkong: 'Hong Kong',
     paris: 'Paris', amsterdam: 'Amsterdam', sydney: 'Sydney', taipei: 'Taipei',
-    nyc: 'New York City', london: 'London', montreal: 'Montréal',
+    nyc: 'New York City', london: 'London', melbourne: 'Melbourne',
   }
   const ids = Object.keys(cities)
   const key = 'kronik.skyline'

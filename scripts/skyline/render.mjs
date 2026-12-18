@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { createCanvas, Path2D } from '@napi-rs/canvas'
 import { views, camera } from './views.mjs'
 import { mapData } from './map.mjs'
-import { landmarks, landmark, harbourBridge, westminsterBridge } from './landmarks.mjs'
+import { landmarks, landmark, harbourBridge, westminsterBridge, princesBridge } from './landmarks.mjs'
 
 const W = 1536,
   H = 1024
@@ -18,21 +18,32 @@ for (const city of cities.length ? cities : Object.keys(views)) {
   })
   if (city === 'sydney') special.push({ d: 1210, u: 0, r: 0, name: 'bridge' })
   if (city === 'london') special.push({ d: 233, u: 0, r: 0, name: 'westminster' })
+  if (city === 'melbourne') special.push({ d: 610, u: 0, r: 0, name: 'princes' })
   const buildings = Array.from(features('building')).filter(
     ({ u, d, p }) => p.render_height > 1 && !special.some((q) => Math.hypot(q.u - u, q.d - d) < q.r),
   )
   const water = Array.from(features('water')).filter((v) => v.p.class !== 'swimming_pool')
   const parks = Array.from(features('landcover')).filter((v) => ['wood', 'grass'].includes(v.p.class))
   const scene = [...buildings, ...special, ...parks].sort((a, b) => b.d - a.d)
+  const promenades =
+    city === 'melbourne'
+      ? Array.from(features('transportation')).filter(
+          ({ p, d, points }) =>
+            p.subclass === 'footway' &&
+            d > 290 &&
+            d < 500 &&
+            Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]) > 80,
+        )
+      : []
   for (const time of ['night', 'gold', 'day']) {
     const canvas = createCanvas(W, H)
     const ctx = canvas.getContext('2d')
-    paint(city, time, ctx, cam, ground, scene, water)
+    paint(city, time, ctx, cam, ground, scene, water, promenades)
     fs.writeFileSync(output + '/' + city + '-' + time + '.webp', canvas.toBuffer('image/webp', 91))
   }
   console.log(city, buildings.length)
 }
-function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground, scene, water) {
+function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground, scene, water, promenades) {
   const day = time === 'day',
     gold = time === 'gold'
   const edge = day ? '#0d3561' : gold ? '#281835' : '#0d1332'
@@ -141,8 +152,8 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     )
   }
   if (city === 'amsterdam') box(0, 640, W, 200, gradient(640, 165, [hill, glass, edge]))
-  if (city === 'montreal') {
-    box(0, 590, W, 255, gradient(590, 205, [hill, day ? '#418981' : gold ? '#622f53' : '#252c52', edge]))
+  if (city === 'melbourne') {
+    box(0, 680, W, 165, gradient(680, 160, [hill, day ? '#428877' : gold ? '#552d4b' : '#24284a', edge]))
   }
   const surface = gradient(hy, 208, [haze, waterColor, edge])
   ctx.save()
@@ -165,12 +176,19 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
   ctx.fillStyle = surface
   ctx.fill()
   ctx.clip()
+  if (city === 'melbourne') {
+    for (let i = 0; i < 500; i++) {
+      const x = 740 + rand() * 520,
+        y = 710 + rand() * 130
+      box(x, y, rand() * 18, 1.4, light + '9a')
+    }
+  }
   for (let i = 0; i < 3500; i++) {
     const x = rand() * W,
       y = hy + rand() * 300
     box(x, y, rand() * 32, 0.35 + rand() * 1.25, rand() > 0.4 ? '#a9ccff38' : '#0b164055')
   }
-  const shore = ['sf', 'nyc', 'hongkong', 'sydney', 'london', 'montreal'].includes(city)
+  const shore = ['sf', 'nyc', 'hongkong', 'sydney', 'london'].includes(city)
   if (city === 'amsterdam') {
     for (let i = 0; i < 390; i++) {
       const x = 301 + rand() * 300,
@@ -196,25 +214,18 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     }
   }
   ctx.restore()
-  if (city === 'montreal') {
-    // Clock Tower Quay runs along the river's edge in front of the wheel.
-    const quay = (t, h) => {
-      const [u, d] = project(45.508666 + 0.003388 * t, -73.546665 + 0.000987 * t)
-      return [768 + (f * u) / d, hy + ((alt - h) * f) / d]
-    }
-    poly([...quay(0, 0), ...quay(1, 0), ...quay(1, 7), ...quay(0, 7)], edge)
-    line([...quay(0, 7), ...quay(1, 7)], day ? '#f2d4a6' : '#ba7e68', 2)
-    for (let i = 0; i <= 18; i++) {
-      const [x, y] = quay(i / 18, 11)
-      const [, base] = quay(i / 18, 0)
-      const k = (base - y) / 11
-      line([x, y, x, y + 4 * k], edge, k * 0.45)
-      dot(x, y, 0.6 * k, light)
-      if (!day) glow(x, y, 5 * k, '#ffb343aa')
-      for (let j = 0; j < 30; j++) {
-        const depth = rand()
-        box(x - 9 + rand() * 12, base + depth * 95, 3 + rand() * 9, 1.3, light + (depth > 0.4 ? '48' : '99'))
-      }
+  for (const { points } of promenades) {
+    const path = points.filter(([, d]) => d > 230).map(([u, d]) => [768 + (f * u) / d, hy + ((alt - 5) * f) / d])
+    if (path.length < 2) continue
+    line(path.flat(), edge, 6)
+    line(path.flat(), day ? '#d6bd98' : gold ? '#b0676b' : '#585072', 4)
+    let last = -Infinity
+    for (const [x, y] of path) {
+      if (Math.abs(x - last) < 42) continue
+      last = x
+      line([x, y, x, y - 11], edge, 1.6)
+      if (!day) glow(x, y - 11, 11, '#ffad4799')
+      dot(x, y - 11, 1.8, light)
     }
   }
   if (city === 'amsterdam') {
@@ -242,6 +253,10 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     const scale = f / d,
       cx = 768 + u * scale
     if (d < 10 || cx < -150 || cx > W + 150) continue
+    if (name === 'princes') {
+      princesBridge({ project, f, y: hy, alt }, { line, dot, day, glow })
+      continue
+    }
     if (name === 'westminster') {
       westminsterBridge({ project, f, y: hy, alt }, { line, dot, poly, day, gold, glow, rand })
       continue

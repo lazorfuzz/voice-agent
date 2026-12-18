@@ -27,7 +27,7 @@ function tab(blocked = false) {
     }
     runInNewContext(script, { document, sessionStorage })
     const id = root.dataset.city.toLowerCase().replaceAll(' ', '')
-    const slug = ({ sanfrancisco: 'sf', newyorkcity: 'nyc', montréal: 'montreal' })[id] || id
+    const slug = ({ sanfrancisco: 'sf', newyorkcity: 'nyc' })[id] || id
     for (const time of ['night', 'gold', 'day']) {
       const path = '/landscape/cities/' + slug + '-' + time + '.webp'
       assert.equal(urls['--city-' + time], 'url(' + path + ')')
@@ -40,7 +40,7 @@ function tab(blocked = false) {
 test('each round visits every city and avoids back-to-back repeats', () => {
   const load = tab()
   const all = [
-    'sf', 'tokyo', 'osaka', 'hongkong', 'paris', 'amsterdam', 'sydney', 'taipei', 'nyc', 'london', 'montreal',
+    'sf', 'tokyo', 'osaka', 'hongkong', 'paris', 'amsterdam', 'sydney', 'taipei', 'nyc', 'london', 'melbourne',
   ].sort()
   let last
   for (let round = 0; round < 3; round++) {
