@@ -79,20 +79,20 @@ export function createMotion(random = Math.random) {
     const glance = sin(.91 * t) * .14 + sin(1.62 * t) * .09 + .55 * pulse(t % 17 - 7, 3.6)
     const age = reduced ? 10 : time - lastTurn
     const nod = pulse(age, .55)
-    const tip = tilt(target * (-.23 + .09 * sin(1.7 * t) + .16 * sound), dt, reduced)
+    const tip = tilt(target * (-.2 + .08 * sin(1.7 * t) + .16 * sound), dt, reduced)
     const elapsed = reduced ? 10 : time - blink
-    const blinkAmount = smooth(elapsed / .095) * (1 - smooth((elapsed - .11) / .18))
+    const blinkAmount = smooth(elapsed / .12) * (1 - smooth((elapsed - .17) / .24))
     const swivel = reduced ? 0 : pulse(time - twitch, .29) - .32 * pulse(time - twitch - .26, .21)
 
     return {
-      x: 61 + lean * 4 + 1.4 * sin(t * .85),
-      y: 43 - lean * 3 - .65 * breath + 1.7 * sin(t * 1.27) - 2 * nod - sound * 2,
-      yaw: mix(-1.46 + glance, .045 * sin(t * 1.25), look),
+      x: 64 + lean * 6 + 1.4 * sin(t * .85),
+      y: 49 - lean * 2 - .65 * breath + 1.7 * sin(t * 1.27) - 2 * nod - sound * 2,
+      yaw: mix(-1.31 + glance, .045 * sin(t * 1.25), look),
       pitch: -.06 + .065 * sin(t * .78) + .09 * nod + .06 * sound,
       roll: tip + .025 * sin(t * 1.42),
       ear: s => .32 - .13 * perk - .12 * nod + .04 * sin(t * 2 + s)
         + (side === s ? .47 : .06) * swivel - sound * .14,
-      lids: 1 - max(blinkAmount, .55 * pulse(age, .29)),
+      lids: 1 - max(blinkAmount, .22 * pulse(age, .36)),
       focus: (target - look) * .8 + .1 * sin(2.8 * t),
       breath, lean,
       tail: tailPose(t, lean, reduced ? 10 : time - flick),
