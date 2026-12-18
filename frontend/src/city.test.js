@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import test from 'node:test'
+
+const script = readFileSync(new URL('../public/landscape/city.js', import.meta.url), 'utf8')
+
+function tab(blocked = false) {
+  let saved
+  const sessionStorage = {
+    getItem() {
+      if (blocked) throw new Error('Blocked')
+      return saved
+    },
+    setItem(_, value) {
+      if (blocked) throw new Error('Blocked')
+      saved = value
+    },
+  }
+  return function load() {
+    const urls = {}
+    let submit
+    const root = { dataset: {}, style: { setProperty(name, url) { urls[name] = url } } }
+    const document = {
+      documentElement: root,
+      addEventListener(type, fn) { if (type === 'submit') submit = fn },
+    }
+    runInNewContext(script, { document, sessionStorage })
+    const id = root.dataset.city.toLowerCase().replaceAll(' ', '')
+    const slug = ({ sanfrancisco: 'sf', newyorkcity: 'nyc' })[id] || id
+    for (const time of ['night', 'gold', 'day']) {
+      const path = '/landscape/cities/' + slug + '-' + time + '.webp'
+      assert.equal(urls['--city-' + time], 'url(' + path + ')')
+      assert.ok(existsSync(new URL('../public' + path, import.meta.url)))
+    }
+    return { slug, login: () => submit({ target: { matches: () => true } }) }
+  }
+}
+
+test('each round visits all nine cities and avoids back-to-back repeats', () => {
+  const load = tab()
+  const all = ['sf', 'tokyo', 'osaka', 'hongkong', 'paris', 'amsterdam', 'sydney', 'taipei', 'nyc'].sort()
+  let last
+  for (let round = 0; round < 3; round++) {
+    const cities = Array.from({ length: 9 }, () => load().slug)
+    assert.notEqual(last, cities[0])
+    last = cities.at(-1)
+    assert.deepEqual(cities.sort(), all)
+  }
+})
+
+test('sign-in carries the view once and does not consume another draw', () => {
+  const load = tab()
+  const page = load()
+  page.login()
+  assert.equal(load().slug, page.slug)
+  assert.notEqual(load().slug, page.slug)
+})
+
+test('private browsing still gets a city when storage fails', () => {
+  assert.ok(tab(true)().slug)
+})

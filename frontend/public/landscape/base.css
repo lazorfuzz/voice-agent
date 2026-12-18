@@ -18,8 +18,8 @@ body{
   -webkit-font-smoothing:antialiased
 }
 
-/* All three illustrations have their window ledge at 85% of the scene.
-   Anchor it to the same point on screen as the cat's paws. */
+/* City overlays have a transparent cutout for the shared room and lamp.
+   Both layers use the same crop so the cat stays on the window ledge. */
 .scenery{
   position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;
   background:#090607;
@@ -27,7 +27,7 @@ body{
 }
 .view{
   position:absolute;bottom:calc(100% - var(--sill) - .15 * var(--photo));width:100%;height:var(--photo);
-  background-image:url(./night.webp);isolation:isolate;
+  background-image:var(--city-night,none),url(./night.webp);isolation:isolate;
 }
 .view,.view::before,.view::after{
   background-size:max(100%,calc(1.5 * var(--photo))) 100%;background-position:25% center;
@@ -35,8 +35,8 @@ body{
 .view::before,.view::after,.scenery::before,.scenery::after{
   content:"";position:absolute;inset:0;transition:opacity 3s linear
 }
-.view::before{background-image:url(./gold.webp);opacity:var(--gold,0)}
-.view::after{background-image:url(./day.webp);opacity:var(--day,0)}
+.view::before{background-image:var(--city-gold,none),url(./gold.webp);opacity:var(--gold,0)}
+.view::after{background-image:var(--city-day,none),url(./day.webp);opacity:var(--day,0)}
 .scenery::before{
   z-index:1;background:linear-gradient(to bottom,#060b1a55,#060b1a33 22%,transparent 40%);
 }

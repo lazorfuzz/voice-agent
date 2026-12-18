@@ -1,0 +1,14 @@
+{
+  "name": "kronik-skyline",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node fetch.mjs && node render.mjs"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "3.0.0",
+    "@napi-rs/canvas": "1.2.1",
+    "pbf": "5.2.1",
+    "pngjs": "7.0.0"
+  }
+}
