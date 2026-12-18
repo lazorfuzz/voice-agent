@@ -18,7 +18,7 @@ body{
   -webkit-font-smoothing:antialiased
 }
 
-/* All three exposures have their window ledge at 85% of the photograph.
+/* All three illustrations have their window ledge at 85% of the scene.
    Anchor it to the same point on screen as the cat's paws. */
 .scenery{
   position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;
