@@ -74,22 +74,36 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
     for (const x of [-26, 25]) point(x, 298)
   }
   if (name === 'australia108') {
-    tier(0, 215, 27, 25)
-    tier(215, 102, 23, 21)
-    for (let y = 10; y < 317; y += 3.2) {
-      const w = y < 215 ? 27 - y / 110 : 23 - (y - 215) / 50
-      line([-w, y, w, y], day ? '#c1e6fa' : mid, 0.95)
+    // The narrower upper shaft continues through the setback at the shoulders.
+    tier(0, 263, 25, 25, dark, glass)
+    tier(263, 54, 16, 16, dark, glass)
+    box(-13, 0, 7, 317, glint + '44')
+    box(-5, 0, 6, 317, edge + '66')
+    for (let y = 14; y < 317; y += 12) {
+      const w = y < 263 ? 25 : 16
+      line([-w, y, -6, y + 1, 2, y - 0.5, w, y], glint, 0.9)
     }
-    for (const x of [-19, 10, 18]) line([x, 0, x, 316], glint, 1.1)
-    poly(
-      [-24, 201, -39, 215, -24, 218, -11, 231, 0, 220, 20, 226, 38, 214, 24, 209, 11, 200, 0, 210],
-      light,
-      edge,
-      1,
-    )
-    line([-38, 215, -8, 214, 14, 218, 37, 214], cream, 2)
-    box(-21, 315, 42, 2, glint)
-    for (const x of [-20, 20]) point(x, 317)
+    for (const x of [-16, -6, 2, 16]) line([x, 0, x, 317], glint, 0.8)
+    line([-16, 316, -6, 317, 2, 315.5, 16, 316], glint, 1.4)
+
+    // The Starburst is star-shaped in plan. From the east its projecting
+    // faces form a shallow band around levels 70–71. The mapped part spans
+    // 208–221 m, with the outer corners projecting to ±33 m in this view.
+    const brass = day ? '#d49b50' : gold ? '#efab55' : '#be7b3c'
+    const bronze = day ? '#8b603b' : '#794328'
+    poly([-33, 208, -24, 205, 24, 205, 32, 208, 20, 212, -20, 212], edge)
+    const corners = [[-33, 210], [-20, 212], [-8, 211], [2, 213], [19, 211], [32, 208]]
+    const faces = [brass, bronze, brass, light, bronze]
+    for (let i = 0; i < faces.length; i++) {
+      const [x, y] = corners[i], [u, v] = corners[i + 1]
+      poly([x, y, u, v, u, v + 10, x, y + 10], faces[i], edge, 0.55)
+      line([x, y + 10, u, v + 10], cream, 0.85)
+    }
+    // Recessed glazing and a shadow under the projecting floors.
+    poly([-31, 212, -21, 213.5, -21, 220, -31, 218.5], glass)
+    poly([20, 213, 31, 210.5, 31, 216.5, 20, 219], glass)
+    line([-19, 216, -8, 215, 2, 217, 18, 215], bronze, 1.6)
+    for (const x of [-15, 15]) point(x, 317, 1.1)
   }
   if (name === 'artsCentre') {
     const steel = day ? '#f4f6f7' : gold ? '#ffca8b' : '#a4dfff'
