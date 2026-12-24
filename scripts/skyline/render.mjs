@@ -18,12 +18,30 @@ for (const city of cities.length ? cities : Object.keys(views)) {
   })
   if (city === 'sydney') special.push({ d: 1210, u: 0, r: 0, name: 'bridge' })
   if (city === 'london') special.push({ d: 233, u: 0, r: 0, name: 'westminster' })
+  if (city === 'amsterdam') {
+    const [u, d] = cam.project(52.37397, 4.88306)
+    special.push({ d, u, r: 0, name: 'westermarkt' })
+  }
   if (city === 'melbourne') special.push({ d: 610, u: 0, r: 0, name: 'princes' })
   const buildings = Array.from(features('building')).filter(
-    ({ u, d, p }) => p.render_height > 1 && !special.some((q) => Math.hypot(q.u - u, q.d - d) < q.r),
+    ({ u, d, p }) =>
+      p.render_height > 1 &&
+      !(city === 'paris' && d > 6100 && p.render_height < 45) &&
+      !special.some((q) => Math.hypot(q.u - u, q.d - d) < q.r),
   )
   const water = Array.from(features('water')).filter((v) => v.p.class !== 'swimming_pool')
   const parks = Array.from(features('landcover')).filter((v) => ['wood', 'grass'].includes(v.p.class))
+  if (city === 'amsterdam') {
+    // Stylized rows along both quays, with a gap around the bridge.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 11; i++) {
+        const t = (i + 0.5) / 11
+        if (Math.abs(t - 0.84) < 0.07) continue
+        const [u, d] = cam.project(52.3724 + 0.00177 * t, 4.88291 + 0.0002 * t + 0.00018 * side)
+        parks.push({ u, d, points: [[u, d]], p: { class: 'quay' } })
+      }
+    }
+  }
   const scene = [...buildings, ...special, ...parks].sort((a, b) => b.d - a.d)
   const promenades =
     city === 'melbourne'
@@ -43,7 +61,16 @@ for (const city of cities.length ? cities : Object.keys(views)) {
   }
   console.log(city, buildings.length)
 }
-function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground, scene, water, promenades) {
+function paint(
+  city,
+  time,
+  ctx,
+  { y: hy, f, alt, far, terrainFar, coords, project },
+  ground,
+  scene,
+  water,
+  promenades,
+) {
   const day = time === 'day',
     gold = time === 'gold'
   const edge = day ? '#0d3561' : gold ? '#281835' : '#0d1332'
@@ -122,15 +149,27 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
     poly(pts, day ? '#fffae6cb' : gold ? '#ffae688c' : '#c3596888')
   }
   // Draw the visible topography from the far plane inward.
-  for (let j = 0; j < 16; j++) {
-    const z = far * (1 - j * 0.047),
+  const slices = Math.ceil((terrainFar - far) / 220)
+  for (let j = -slices; j < 16; j++) {
+    const z = j < 0 ? far - (j * (terrainFar - far)) / slices : far * (1 - j * 0.047),
       pts = [0, H]
     for (let x = 0; x <= W; x += 6) {
-      const h = ground(...coords(((x - 768) * z) / f, z))
+      const u = ((x - 768) * z) / f
+      // Smooth the raster steps on exposed ridgelines, without moving buildings.
+      let h = ground(...coords(u, z))
+      if (city === 'hongkong' || city === 'sydney' || j < 0) {
+        h =
+          (2 * h +
+            ground(...coords(u - 45, z)) +
+            ground(...coords(u + 45, z)) +
+            ground(...coords(u - 22, z)) +
+            ground(...coords(u + 22, z))) /
+          6
+      }
       pts.push(x, hy + ((alt - h) * f) / z)
     }
     poly([...pts, W, H], hill)
-    ctx.globalAlpha = 0.44 - j * 0.025
+    ctx.globalAlpha = j < 0 ? 0.52 - (j * 0.28) / slices : 0.44 - j * 0.025
     poly([...pts, W, H], haze)
     ctx.globalAlpha = 1
   }
@@ -154,6 +193,13 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
   if (city === 'amsterdam') box(0, 640, W, 200, gradient(640, 165, [hill, glass, edge]))
   if (city === 'melbourne') {
     box(0, 680, W, 165, gradient(680, 160, [hill, day ? '#428877' : gold ? '#552d4b' : '#24284a', edge]))
+  }
+  if (city === 'london') {
+    box(0, hy + 20, W, 240, day ? '#587e72' : gold ? '#5c3452' : '#282443')
+  }
+  if (city === 'sydney') {
+    // Separate the sandstone shore from the water around Bennelong Point.
+    box(0, hy + 21, W, 240, day ? '#687f80' : gold ? '#663851' : '#242343')
   }
   const surface = gradient(hy, 208, [haze, waterColor, edge])
   ctx.save()
@@ -248,11 +294,25 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       }
     }
   }
+  const fallback = { amsterdam: 11, tokyo: 14, paris: 17 }
   for (const q of scene) {
     const { d, u, name, points, p } = q
     const scale = f / d,
       cx = 768 + u * scale
     if (d < 10 || cx < -150 || cx > W + 150) continue
+    if (name === 'westermarkt') {
+      // Low bridge crossing the Prinsengracht in front of the Westerkerk.
+      function deck(t, h) {
+        const [x, z] = project(52.37385 + 0.00007 * t, 4.88291 + 0.00029 * t)
+        return [768 + (f * x) / z, hy + (f * (alt - h)) / z]
+      }
+      line([...deck(-0.06, 2.6), ...deck(1.06, 2.6)], edge, 8)
+      line([...deck(-0.06, 3.3), ...deck(1.06, 3.3)], day ? '#b18e76' : '#795b56', 3)
+      for (const t of [0, 0.33, 0.67, 1]) line([...deck(t, 0), ...deck(t, 2.6)], edge, 6)
+      for (let i = 0; i <= 28; i++) line([...deck(i / 28, 3.6), ...deck(i / 28, 4.7)], edge, 1)
+      line([...deck(0, 4.7), ...deck(1, 4.7)], edge, 1.5)
+      continue
+    }
     if (name === 'princes') {
       princesBridge({ project, f, y: hy, alt }, { line, dot, day, glow })
       continue
@@ -289,7 +349,7 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       for (let [x, z] of points) {
         if (z < 10) continue
         const k = f / z,
-          r = k * (1 + rand() * 3),
+          r = k * (p.class === 'quay' ? 3.5 + rand() * 1.5 : 1 + rand() * 3),
           a = 768 + k * x,
           b = hy + (alt - g) * k
         if (b > 850 || b < hy - 200 || r > 45) continue
@@ -315,7 +375,9 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       }
       continue
     }
-    const h = city === 'amsterdam' && p.render_height === 5 ? 11 : p.render_height,
+    // OpenMapTiles falls back to 5 m for most untagged buildings in these
+    // neighborhoods. Use a local low-rise estimate only for that fallback.
+    const h = p.render_height === 5 ? (fallback[city] ?? 5) : p.render_height,
       min = p.render_min_height || 0
     const top = hy + scale * (alt - g - h),
       base = hy + scale * (alt - g - min)
@@ -363,7 +425,8 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
         : tone < 0.4
           ? '#121632'
           : '#192046'
-    const fog = Math.min(0.72, Math.max(0, (d / far - 0.36) * 1.13))
+    const distanceFog = city === 'paris' ? d / 8300 : city === 'osaka' ? d / 2050 : d / far
+    const fog = Math.min(0.72, Math.max(0, (distanceFog - 0.36) * 1.13))
     const mist =
       haze +
       Math.round(fog * 255)
@@ -379,8 +442,12 @@ function paint(city, time, ctx, { y: hy, f, alt, far, coords, project }, ground,
       const face = [x, y, X, Y, X, B, x, b]
       const sunny = Y > y
       const brick = city === 'amsterdam' && d < 440
-      const facade =
-        brick && tone < 0.7
+      const limestone = city === 'paris' && day && h < 45
+      const facade = limestone
+        ? sunny
+          ? '#ffe4bc'
+          : '#99b2c9'
+        : brick && tone < 0.7
           ? day
             ? tone < 0.4
               ? '#954c38'

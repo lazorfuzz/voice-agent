@@ -4,7 +4,7 @@ export const views = {
   tokyo: [35.6605, 139.7293, 254, 35.65858, 139.74543, 1170, 535, 4200],
   osaka: [34.6877, 135.51985, 56, 34.68733, 135.5259, 2190, 506, 2300],
   hongkong: [22.299, 114.1688, 137, 22.2843, 114.15933, 1550, 653, 5000],
-  paris: [48.84214, 2.32183, 172, 48.85826, 2.2945, 2600, 588, 6100],
+  paris: [48.84214, 2.32183, 212, 48.85826, 2.2945, 2600, 555, 10700],
   amsterdam: [52.37205, 4.88286, 23, 52.37453, 4.88353, 990, 619, 1450],
   sydney: [-33.8565, 151.2236, 62, -33.85678, 151.2153, 1370, 592, 3200],
   taipei: [25.0271, 121.576, 226, 25.03367, 121.56481, 1000, 631, 4200],
@@ -28,7 +28,9 @@ export function camera(city) {
   function coords(x, z) {
     return [lat + (z * c - x * s) / m, lon + (z * s + x * c) / n]
   }
-  return { f, y, alt, far, project, coords }
+  // Extend the mountain horizon separately from the detailed city tiles.
+  const terrainFar = city === 'taipei' ? 19500 : city === 'sf' ? 12500 : far
+  return { f, y, alt, far, terrainFar, project, coords }
 }
 export const tiles = (lat, lon, z) => [
   (2 ** z * (lon + 180)) / 360,
@@ -40,7 +42,8 @@ export const geo = (x, y, z) => [
 ]
 export function coverage(cam, z) {
   const keys = new Set()
-  for (let d = 0; d < cam.far + 150; d += 75) {
+  const range = z === 11 ? cam.terrainFar : cam.far
+  for (let d = 0; d < range + 150; d += 75) {
     const w = (820 * d) / cam.f + 120
     for (let x = -w; x < w; x += 75)
       keys.add(

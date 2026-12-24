@@ -5,19 +5,32 @@ import { Path2D } from '@napi-rs/canvas'
 export const landmarks = {
   sf: [
     [37.78974, -122.39697, 32, 5, 'salesforce'],
+    [37.789798, -122.395275, 17, 4, 'fremont'],
+    [37.795444, -122.393612, 8, 2, 'ferry'],
     [37.79519, -122.40282, 30, 6, 'pyramid'],
   ],
-  tokyo: [[35.65858, 139.74543, 47, 20, 'tokyo']],
+  tokyo: [
+    [35.65858, 139.74543, 47, 20, 'tokyo'],
+    [35.660848, 139.740693, 44, 30, 'mori'],
+  ],
   paris: [[48.85826, 2.2945, 88, 34, 'eiffel']],
   osaka: [[34.68738, 135.52586, 32, 28, 'castle']],
   hongkong: [
     [22.27915, 114.16153, 37, 11, 'boc'],
     [22.28529, 114.15928, 36, 6, 'ifc'],
+    [22.284611, 114.154729, 32, 7, 'center'],
   ],
   amsterdam: [[52.37453, 4.88353, 9, 2, 'westertoren']],
   sydney: [[-33.85678, 151.2153, 100, 0, 'opera']],
-  taipei: [[25.03367, 121.56481, 46, 12, 'taipei']],
-  nyc: [[40.713, -74.01319, 39, 5, 'wtc']],
+  taipei: [
+    [25.03367, 121.56481, 46, 12, 'taipei'],
+    [25.036256, 121.566063, 24, 13, 'nanshan'],
+  ],
+  nyc: [
+    [40.713, -74.01319, 39, 5, 'wtc'],
+    [40.713513, -74.014865, 24, 4, 'vesey'],
+    [40.712511, -74.015424, 23, 4, 'liberty'],
+  ],
   london: [[51.500705, -0.124573, 12, 6, 'elizabeth']],
   melbourne: [
     [-37.821591, 144.964538, 31, 6, 'eureka'],
@@ -92,10 +105,18 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
     const brass = day ? '#d49b50' : gold ? '#efab55' : '#be7b3c'
     const bronze = day ? '#8b603b' : '#794328'
     poly([-33, 208, -24, 205, 24, 205, 32, 208, 20, 212, -20, 212], edge)
-    const corners = [[-33, 210], [-20, 212], [-8, 211], [2, 213], [19, 211], [32, 208]]
+    const corners = [
+      [-33, 210],
+      [-20, 212],
+      [-8, 211],
+      [2, 213],
+      [19, 211],
+      [32, 208],
+    ]
     const faces = [brass, bronze, brass, light, bronze]
     for (let i = 0; i < faces.length; i++) {
-      const [x, y] = corners[i], [u, v] = corners[i + 1]
+      const [x, y] = corners[i],
+        [u, v] = corners[i + 1]
       poly([x, y, u, v, u, v + 10, x, y + 10], faces[i], edge, 0.55)
       line([x, y + 10, u, v + 10], cream, 0.85)
     }
@@ -133,8 +154,8 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
     line([-7, h * 0.55, 0, h, 0, h * 0.55], light, 1.2)
   }
   if (name === 'elizabeth') {
-    const stone = day ? '#ffc986' : gold ? '#ff9c4d' : '#df9054'
-    const slate = day ? '#275774' : '#262041'
+    const stone = day ? '#e2b773' : gold ? '#ffab61' : '#df9054'
+    const slate = day ? '#3e5159' : '#262041'
     box(-8, 0, 16, 64, stone)
     box(-8, 0, 5, 64, dark)
     for (let x of [-8, -5.5, -3, -0.25, 2.5, 5.25, 8]) {
@@ -164,30 +185,105 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
       line([-1.7, 1.1, 0, 0, 2.35, 1.6], edge, 0.48)
       ctx.restore()
     }
+    for (let x = -7.5; x < 8; x += 1.45) {
+      box(x, 61.4, 0.68, 2.6, stone)
+      dot(x + 0.34, 64, 0.35, cream)
+    }
     poly([-8, 65, -4, 74, 4, 74, 8, 65], slate, edge, 0.6)
+    for (let x = -6; x <= 6; x += 2) line([x, 65, x * 0.47, 74], stone, 0.22)
     box(-4, 74, 8, 6, stone)
     for (let x = -3.5; x < 4; x += 1.5) box(x, 74, 0.8, 5.6, edge)
     poly([-5, 80, 0, 93, 5, 80], slate, edge, 0.65)
+    for (let x = -4; x <= 4; x += 2) line([x, 80, 0, 93], stone, 0.24)
+    for (let y of [73.8, 78, 80]) box(-5, y, 10, 0.55, light)
     for (let s of [-1, 1]) {
       line([8 * s, 70, 8 * s, 65, 4 * s, 74, 4 * s, 80, 0, 93], light, 0.57)
       dot(8 * s, 70, 0.5, light)
     }
-    line([0, 91, 0, 96], edge, 0.75)
+    line([0, 91, 0, 96], stone, 0.75)
+    dot(0, 92, 1.1, light)
     dot(0, 96, 0.64, cream)
   }
   if (name === 'wtc') {
-    tier(0, 60, 38, 38)
-    tier(60, 357, 38, 27)
-    poly([-38, 60, -27, 417, 27, 417], mid + 'aa', glint, 1)
-    poly([-38, 60, 27, 417, 38, 60], '#0b215777', glint, 1)
-    line([-38, 60, -27, 417, 27, 417, 38, 60], glint, 1.7)
-    box(-27, 416, 54, 3, cream)
-    box(-21, 419, 42, 11, glass)
-    for (let x = -20; x <= 20; x += 4) box(x, 419, 1, 10, glint)
-    line([0, 430, 0, 541], edge, 3.5)
-    line([0, 430, 0, 541], cream, 1.6)
-    for (let y = 433; y <= 540; y += 15) box(-2, y, 4, 3, light)
+    // The square parapet is turned 45 degrees from the base. The Hudson
+    // view has a central triangular plane flanked by two inverted triangles.
+    tier(0, 57, 34, 34)
+    tier(57, 360, 34, 32)
+    poly([-34, 57, -32, 417, 0, 417], mid + 'cf', glint, 1)
+    poly([-34, 57, 0, 417, 34, 57], day ? '#2c80b59c' : '#10193966', glint, 1)
+    poly([0, 417, 32, 417, 34, 57], day ? '#b2dcf8cd' : mid + 'ad', glint, 1)
+    box(-32, 416, 64, 2, glint)
+    for (let y = 420; y <= 432; y += 5) box(-22, y, 44, 2, edge)
+    for (let x = -18; x <= 18; x += 9) box(x, 418, 1.4, 14, glint)
+    for (const side of [-1, 1]) line([22 * side, 431, 0, 466], mid, 0.8)
+    line([0, 418, 0, 541], edge, 4)
+    line([-0.6, 432, -0.6, 541], day ? glint : cream, 1.65)
+    for (let y = 436; y < 520; y += 14) box(-3, y, 6, 3, day ? edge : light)
     point(0, 541, 2)
+  }
+  if (name === 'vesey' || name === 'liberty') {
+    // The two copper roofs at Brookfield Place sit in front of the WTC.
+    const dome = name === 'liberty',
+      h = dome ? 197 : 226
+    const copper = day ? '#568a82' : gold ? '#654057' : '#2e5361'
+    tier(0, h - 43, 32, 32, day ? '#ad9173' : dark, glass)
+    tier(h - 43, 24, 26, 26, day ? '#c8a589' : mid, dark)
+    if (dome) {
+      ctx.beginPath()
+      ctx.ellipse(0, h - 19, 24, 19, 0, 0, Math.PI)
+      ctx.fillStyle = copper
+      ctx.fill()
+      ctx.strokeStyle = edge
+      ctx.lineWidth = 1
+      ctx.stroke()
+    } else poly([-27, h - 19, 0, h, 27, h - 19], copper, edge, 1)
+    box(-27, h - 21, 54, 2, glint)
+  }
+  if (name === 'mori') {
+    // The curving parapet of Azabudai Hills sits just left of Tokyo Tower.
+    tier(0, 300, 49, 46, glass, dark)
+    poly([-46, 300, -46, 319, -34, 325, -14, 322, 5, 319, 28, 326, 44, 322, 46, 300], dark, edge, 1)
+    for (let i = -9; i <= 9; i++) {
+      const x = i * 4.8
+      const y = 320 - 3 * Math.cos(i * 0.55)
+      line([x * 1.09, 0, x, 300, x * 0.98, y], Math.abs(i) === 6 ? glint : mid, Math.abs(i) === 6 ? 2 : 0.75)
+    }
+    for (const y of [72, 154, 231, 298]) box(-46, y, 92, 1.6, day ? glint : light)
+    for (const x of [-33, 28]) point(x, 325)
+  }
+  if (name === 'ferry') {
+    box(-7, 10, 14, 36, day ? '#dec8ac' : mid)
+    box(-8, 41, 16, 12, cream)
+    dot(0, 47, 5, edge)
+    dot(0, 47, 3.7, cream)
+    line([-2, 48, 0, 47, 0, 50], edge, 1)
+    box(-6, 53, 12, 9, dark)
+    for (let x = -5; x <= 5; x += 3) box(x, 53, 1.5, 9, light)
+    poly([-7, 62, 0, 72, 7, 62], mid, edge, 1)
+    line([0, 72, 0, 75], edge, 1)
+  }
+  if (name === 'fremont') {
+    tier(0, 217, 21, 18, glass, dark)
+    poly([-18, 217, -18, 231, 18, 222, 18, 217], mid)
+    line([-18, 0, -18, 231, 18, 222, 21, 0], glint, 1.6)
+    line([-21, 0, 20, 115, -18, 231], cream, 2)
+    line([-21, 115, 20, 115, -20, 90, 20, 90], glint, 1.6)
+    line([-18, 230, -18, 245], glint, 1.6)
+  }
+  if (name === 'center') {
+    tier(0, 270, 32, 32)
+    tier(270, 30, 24, 24)
+    for (let x = -30; x <= 30; x += 10) line([x, 0, x, 270, x * 0.55, 300], glint, 1)
+    line([-20, 300, 0, 315, 20, 300], glint, 2)
+    line([0, 300, 0, 346], edge, 2)
+    point(0, 346)
+  }
+  if (name === 'nanshan') {
+    tier(0, 241, 33, 26, glass, mid)
+    poly([-26, 241, -26, 270, 3, 272, 26, 263, 26, 241], day ? '#83bacc' : mid, edge, 1)
+    for (let i = -4; i <= 4; i++) line([i * 7, 0, i * 5.8, 240, i * 5.8, 270 - Math.max(i, 0) * 2], glint, 1.25)
+    line([-33, 0, -26, 270, 1, 272, 1, 242, 26, 241], glint, 2)
+    box(-26, 214, 52, 3, edge)
   }
   if (name === 'boc') {
     tier(0, 205, 31, 31)
@@ -207,18 +303,39 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
       point(x, 368)
     }
   }
-  if (name === 'ifc' || name === 'salesforce') {
-    const h = name === 'ifc' ? 416 : 326,
-      w = name === 'ifc' ? 36 : 29
-    tier(0, h * 0.74, w, w * 0.94)
-    tier(h * 0.74, h * 0.19, w * 0.94, w * 0.8)
-    tier(h * 0.93, h * 0.064, w * 0.8, w * 0.68, mid, glass)
-    for (let i = -6; i <= 6; i++) {
-      const x = (w * i) / 7
-      line([x, 0, x * 0.94, h * 0.74, x * 0.8, h * 0.93, x * 0.68, h * 0.994], i === -5 ? glint : mid, 1.3)
-      if (i % 2 === 0) line([x * 0.8, h * 0.93, x * 0.68, h * (1 - (0.01 * Math.abs(i)) / 6)], cream, 1.8)
+  if (name === 'salesforce') {
+    // Continuous horizontal fins and the softly rounded light screen.
+    const width = (y) => 30 - 12 * (y / 326) ** 3
+    for (let y = 0; y < 280; y += 40) tier(y, 40, width(y), width(y + 40))
+    for (let y = 0; y < 326; y += 3.6) {
+      const w = width(y)
+      if (y >= 280) box(-w, y, 2 * w, 3.7, day ? '#93bed5' : mid)
+      line([-w, y, w, y], y >= 280 ? (day ? glint : cream) : glint, y >= 280 ? 1.7 : 0.85)
     }
-    for (let x of [-1, 1]) point(x * w * 0.64, h)
+    for (const x of [-0.84, -0.5, 0.6, 0.86]) {
+      const pts = []
+      for (let y = 0; y <= 325; y += 5) pts.push(x * width(y), y)
+      line(pts, glass + '98', 1.6)
+    }
+    box(-18, 325, 36, 1, glint)
+    point(15, 326, 1.2)
+  }
+  if (name === 'ifc') {
+    // Recessed corners, mechanical bands and the swept fins of Two IFC.
+    tier(0, 316, 30, 30)
+    tier(316, 65, 30, 24)
+    for (const y of [102, 209, 308, 372]) box(-29, y, 58, 3, glint)
+    for (let x = -27; x <= 27; x += 3) {
+      line([x, 0, x, 315, x * 0.82, 381], Math.abs(x) === 21 ? edge : glint, Math.abs(x) === 21 ? 2.4 : 0.7)
+    }
+    // The ribs sweep in from the sides, leaving a broad, nearly flat crest.
+    poly([-24, 380, -21, 395, -15, 407, -10, 414, 10, 414, 15, 407, 21, 395, 24, 380], dark, edge, 1)
+    for (let x = -24; x <= 24; x += 4) {
+      const a = Math.abs(x / 24)
+      const rib = [x, 380, x * 0.92, 394, x * 0.74, 406, x * 0.48, 416 - 3 * a]
+      line(rib, edge, 2.6)
+      line(rib, day ? '#d9ebf0' : '#e6edff', 1.45)
+    }
   }
   if (name === 'pyramid') {
     poly([-29, 0, 0, 260, 29, 0], cream, edge, 1.3)
@@ -231,21 +348,22 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
     point(0, 260)
   }
   if (name === 'taipei') {
-    tier(0, 105, 39, 31)
+    // Eight eight-storey sections end just below the 91st-floor terrace.
+    tier(0, 110, 42, 31)
     for (let i = 0; i < 8; i++) {
-      const y = 105 + i * 39
-      tier(y, 38, 27, 34, day ? '#1b7790' : glass, day ? '#104468' : mid)
-      for (let x = -3; x <= 3; x++) line([x * 8, y, x * 10, y + 38], mid, 1.2)
-      box(-34, y + 35, 68, 3, edge)
-      box(-34, y + 38, 68, 1.6, i === 7 ? cream : glint)
-      for (let s of [-1, 1]) dot(33 * s, y + 37, 2, light)
+      const y = 110 + i * 35
+      tier(y, 35, 31, 36, day ? '#137c87' : glass, day ? '#144b62' : mid)
+      for (let x = -3; x <= 3; x++) line([x * 9, y, x * 10.5, y + 34], glint, 0.82)
+      box(-36, y + 32, 72, 2, edge)
+      box(-36, y + 34, 72, 1.4, i === 7 ? cream : glint)
+      for (let s of [-1, 1]) dot(35 * s, y + 33, 1.6, light)
     }
-    tier(417, 23, 16, 20)
-    tier(440, 10, 10, 11)
-    box(-5, 450, 10, 19, mid)
-    line([0, 450, 0, 508], edge, 3)
-    line([-1, 451, -1, 508], cream, 1.4)
-    for (let y = 455; y < 508; y += 7) box(-3, y, 6, 2, light)
+    tier(390, 49, 16, 15, day ? '#23667c' : glass)
+    for (const x of [-12, -6, 6, 12]) line([x, 390, x, 439], glint, 1.3)
+    tier(439, 9, 8, 7)
+    line([0, 448, 0, 508], edge, 3)
+    line([-1, 449, -1, 508], day ? glint : cream, 1.4)
+    for (let y = 450; y < 491; y += 7) box(-2, y, 4, 2, day ? mid : light)
     point(0, 508, 2)
   }
   if (name === 'eiffel' || name === 'tokyo') {
@@ -266,7 +384,12 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
           [215, 6, 5],
           [250, 4, 4],
         ]
-    const color = (y) => (!paris && ((y > 110 && y < 153) || (y > 192 && y < 222)) ? cream : paint)
+    // Tokyo Tower's seven equal paint bands begin at the main observatory.
+    const color = (y) => {
+      if (paris) return paint
+      if (!day) return y > 250 ? cream : '#ff902b'
+      return y >= 150 && Math.floor(((y - 150) * 7) / 183) % 2 ? '#fff9ef' : '#e54822'
+    }
     for (let i = 1; i < levels.length; i++) {
       const [a, w, t] = levels[i - 1],
         [b, v, k] = levels[i]
@@ -284,8 +407,8 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
         }
       }
       if (!paris || i > 1) {
-        line([-w + t, a, v - k, b, -v + k, b, w - t, a], paint, 1.6)
-        box(-w, a, 2 * w, 2.4, paint)
+        line([-w + t, a, v - k, b, -v + k, b, w - t, a], color(a), 1.6)
+        box(-w, a, 2 * w, 2.4, color(a))
       }
     }
     if (paris) {
@@ -295,6 +418,15 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
         line(arch, edge, 6)
         line(arch, paint, 3)
       }
+      poly([-8, 282, -4, 300, 4, 300, 8, 282], paint, edge, 1.2)
+      box(-5, 298, 10, 2, cream)
+    } else {
+      const arch = []
+      for (let x = -35; x <= 35; x += 2) arch.push(x, 39 - 34 * (x / 35) ** 2)
+      line(arch, edge, 5)
+      line(arch, color(0), 3)
+      box(-22, 0, 44, 16, day ? '#eee8de' : dark)
+      box(-22, 13, 44, 3, paint)
     }
     for (let [y, w, h] of paris
       ? [
@@ -311,83 +443,165 @@ export function landmark(name, { ctx, day, gold, rand, poly, line, box, dot, glo
       for (let x = -w + 1; x < w - 1; x += 3.5) box(x, y + 1, 2, h - 4, light)
       if (!day) glow(0, y, w * 1.8, '#ff9e2333')
     }
-    const start = paris ? 283 : 256,
+    const start = paris ? 300 : 256,
       tip = paris ? 330 : 333
     for (let y = start; y < tip; y += 3) {
-      let w = 1 + (tip - y) * 0.06
-      box(-w, y, w * 2, 3, Math.floor(y / 10) % 2 === 0 ? cream : paint)
+      const w = 0.95 + (tip - y) * 0.052
+      box(-w, y, w * 2, Math.min(3, tip - y), paris ? (day ? edge : cream) : color(y))
     }
     point(0, tip, 1.9)
   }
   if (name === 'opera') {
-    const shadow = day ? '#97b8d1' : gold ? '#c16661' : '#615c88'
-    box(-92, 2, 184, 10, dark)
-    for (let i = 0; i < 6; i++) box(-90, 2 + i * 1.6, 179, 0.5, light)
-    function sail(x, y, w, h) {
-      ctx.save()
-      ctx.translate(x, y)
-      ctx.scale(w, h)
-      const shape = (d, col) => {
-        const p = new Path2D(d)
-        ctx.fillStyle = col
-        ctx.fill(p)
+    // East elevation of Bennelong Point. The three tall shells lean south,
+    // with a lower return shell and a separate pair over the restaurant.
+    const tile = day ? '#fff8e6' : gold ? '#ffdb9a' : '#fff0cf'
+    const shade = day ? '#a6b9d0' : gold ? '#b76b67' : '#596592'
+    const ribs = day ? '#e1dbc9' : gold ? '#e4a16f' : '#a4a4c0'
+    const podium = day ? '#c9a487' : gold ? '#9d5652' : '#423457'
+    function surface(d, fill, stroke = edge, width = 0.65) {
+      const path = new Path2D(d)
+      ctx.fillStyle = fill
+      ctx.fill(path)
+      if (stroke) {
+        ctx.strokeStyle = stroke
+        ctx.lineWidth = width
+        ctx.stroke(path)
       }
-      shape('M0 0 Q-.08 .5 -.48 1 Q.36 1.025 .57 0 Z', edge)
-      shape('M0 0 Q-.07 .48 -.45 .98 Q.34 .995 .55 0 Z', day ? '#fff4df' : gold ? '#ffc889' : '#ffdda9')
-      shape('M0 0 Q.11 .77 -.45 .98 Q.34 .995 .55 0 Z', shadow)
-      shape('M.06 0 Q.13 .64 .5 0 Z', dark)
-      ctx.restore()
     }
-    sail(-32, 12, 80, 55)
-    sail(29, 12, -73, 48)
-    sail(-2, 12, 70, 40)
-    sail(-55, 11, 60, 33)
-    sail(46, 11, -47, 31)
-    sail(65, 11, -35, 22)
-    sail(-70, 11, 34, 20)
-    box(-88, 11, 176, 1, cream)
+    // Forecourt continues south onto land. Trace the seawall around the point.
+    poly(
+      [-170, -5, -137, -4, -114, -3, -89, -3, -15, -4, 42, -6, 76, -6, 95, -4, 98, 0, 75, 4, -170, 4],
+      podium,
+      edge,
+      0.75,
+    )
+    line([-170, -2, -120, 0, -90, 0, 42, -2, 76, -2, 95, 0], light, 0.8)
+    box(-92, 0, 184, 4, podium)
+    box(-79, 4, 158, 9, podium)
+    poly([-74, 11, -70, 21, -48, 22, -17, 14, 74, 12], podium, edge, 0.55)
+    box(-88, 2, 171, 1, edge)
+    box(-31, 5, 108, 4, glass)
+    for (let i = -29; i < 76; i += 5) box(i, 5, 1.2, 3, light)
+    for (let i = 0; i < 4; i++) box(-84 + i * 3, 4 + i * 1.3, 40, 0.55, light)
+    surface('M-71 20 Q-33 33 39 13 L-11 13 L-42 18Z', glass)
+    surface('M-5 13 Q12 42 42 38 Q41 26 35 13 Q24 27 -5 13Z', tile)
+    surface('M-5 13 L8 33 Q23 27 35 13 Q19 21 -5 13Z', ribs, null)
+    surface('M-26 67 Q-13 41 -10 13 Q4 17 11 31 Q1 58 -26 67Z', tile)
+    surface('M-26 67 Q-12 42 -10 13 Q-9 41 -26 67Z', shade, null)
+    surface('M-26 67 Q-3 52 11 31 Q5 21 -10 13 Q4 30 -26 67Z', ribs, null)
+    surface('M-44 54 Q-35 35 -32 16 Q-19 21 -10 13 Q-17 49 -44 54Z', tile)
+    surface('M-44 54 Q-36 34 -32 16 L-25 34 Q-33 46 -44 54Z', shade, null)
+    surface('M-69 44 Q-58 35 -52 20 Q-42 24 -32 16 Q-39 44 -69 44Z', tile)
+    surface('M-69 44 Q-58 35 -52 20 L-47 33Z', ribs, null)
+    surface('M41 12 L57 21 L79 12Z', glass)
+    surface('M51 13 Q64 30 87 29 L75 12 Q64 17 51 13Z', tile)
+    surface('M41 29 Q51 19 53 12 Q60 17 70 13 Q63 28 41 29Z', tile)
+    surface('M41 29 L53 12 L57 21Z', shade, null)
+    line([-35, 11, 78, 11], light, 0.85)
   }
   if (name === 'westertoren') {
-    const brick = day ? '#a55642' : dark
-    tier(0, 39, 6.2, 6.2, brick, glass)
+    const brick = day ? '#a65e44' : gold ? '#853d3d' : dark
+    const trim = day ? '#f6dfbf' : gold ? '#ffc281' : '#bac3e5'
+    box(-6.2, 0, 12.4, 40, brick)
+    for (let x of [-5.9, -4.7, 4.3, 5.5]) box(x, 0, 0.48, 40, trim)
+    for (let x of [-3.9, -1.1, 1.7]) {
+      box(x, 23, 2.2, 11, glass)
+      dot(x + 1.1, 34, 1.1, glass)
+      box(x + 0.9, 23, 0.32, 11, brick)
+    }
+    for (let y of [18, 21, 37, 39]) box(-6.4, y, 12.8, 0.55, trim)
     for (let [y, w, h] of [
-      [39, 5.6, 13],
-      [52, 4.6, 12],
-      [64, 3.5, 7],
+      [40, 5.4, 12],
+      [52, 4.5, 12],
+      [64, 3.4, 8],
     ]) {
       box(-w, y, 2 * w, h, glass)
-      for (let i of [-1, -0.5, 0, 0.5, 1]) box(i * w - 0.38, y, 0.76, h, cream)
-      for (let k of [y, y + h - 1]) box(-w - 1, k, w * 2 + 2, 1.1, light)
+      for (let i of [-1, -0.55, 0, 0.55, 1]) box(i * w - 0.35, y, 0.7, h, trim)
+      for (let k of [y, y + h - 1]) box(-w - 0.8, k, w * 2 + 1.6, 0.85, trim)
     }
-    dot(0, 58, 3.6, edge)
-    dot(0, 58, 2.9, light)
-    dot(0, 58, 2.45, glass)
-    line([0, 60, 0, 58, 1.7, 57], cream, 0.35)
-    dot(0, 74, 3.9, '#247dc9')
-    for (let x of [0, 2.3, 4]) for (let s of [-1, 1]) line([0, 78, s * x, 76, s * x * 0.6, 70], light, 0.62)
-    line([0, 78, 0, 82], cream, 0.6)
-    line([-1.2, 81, 1.2, 81], cream, 0.44)
-    box(-3.4, 70, 6.8, 1.5, light)
+    dot(0, 57.8, 3.65, edge)
+    dot(0, 57.8, 3, light)
+    dot(0, 57.8, 2.48, glass)
+    line([0, 60, 0, 57.8, 1.7, 57], cream, 0.35)
+    // Blue imperial crown, gold arches, orb and cross.
+    box(-3.4, 71, 6.8, 1.4, light)
+    dot(0, 75.2, 3.9, '#286cbe')
+    for (let s of [-1, 1]) {
+      line([0, 79.6, 2.6 * s, 79, 4.1 * s, 77.3, 4.2 * s, 75.4, 3 * s, 72], light, 0.65)
+      line([0, 79.6, 1.65 * s, 77.6, 1.5 * s, 72], light, 0.46)
+    }
+    dot(0, 80.6, 1.15, light)
+    line([0, 81.5, 0, 85], cream, 0.52)
+    line([-1.1, 83.6, 1.1, 83.6], cream, 0.45)
   }
   if (name === 'castle') {
+    const wall = day ? '#fff9eb' : gold ? '#ebbc8e' : '#d6d4d5'
+    const teal = day ? '#41958b' : gold ? '#246569' : '#214f65'
+    const gilt = day ? '#f4b645' : '#ffc864'
     poly([-25, 0, -19, 12, 19, 12, 25, 0], dark, edge, 0.5)
-    for (let i = 0; i < 5; i++) {
-      const y = 12 + i * 7.5,
-        w = 18 - i * 2.45
-      box(-w, y, 2 * w, 7.5, day ? '#f9efdc' : '#f4c497')
-      box(-w, y, w * 0.55, 7.5, day ? '#9baec5' : '#856979')
-      for (let x = -w + 1; x < w - 1; x += 2.2) box(x, y + 1, 1.1, 3, glass)
-      poly(
-        [-w - 3, y + 6, -w, y + 5, -w * 0.6, y + 9, w * 0.6, y + 9, w, y + 5, w + 3, y + 6, w, y + 4, -w, y + 4],
-        day ? '#14716b' : '#14505b',
-        edge,
-        0.58,
-      )
-      if (i !== 1) poly([-w * 0.7, y + 4, 0, y + 10, w * 0.7, y + 4, 0, y + 7], cream, edge, 0.36)
-      for (let s of [-1, 1]) dot(s * (w + 3), y + 6, 0.64, light)
+    for (let y = 1; y < 12; y += 1.6) {
+      const w = 24 - y * 0.48
+      line([-w, y, w, y], edge, 0.25)
+      for (let x = -w + 2; x < w - 1; x += 3.5) line([x, y, x + 0.2, y - 1.4], edge, 0.22)
     }
-    poly([-10, 47, 0, 53, 10, 47], dark, edge, 0.55)
-    for (let s of [-1, 1]) line([s * 5, 50, s * 6, 53, s * 5, 52], light, 1)
+    // Broad plaster walls below a dark, open observation floor. The west
+    // elevation has paired lower gables and a single large central gable.
+    function gable(x, y, w, h) {
+      const ridge = [x - w, y, x - w * 0.44, y + h * 0.45, x, y + h, x + w * 0.44, y + h * 0.45, x + w, y]
+      poly(ridge, wall, edge, 1.05)
+      line(ridge, gilt, 0.34)
+      for (let i = -1; i <= 1; i++) box(x + i * 1.1 - 0.36, y, 0.72, h * 0.29, glass)
+      dot(x, y + h + 0.4, 0.54, gilt)
+    }
+    function roof(y, w, inset) {
+      poly(
+        [
+          -w,
+          y + 1,
+          -w * 0.7,
+          y + 1,
+          -inset,
+          y + 4,
+          inset,
+          y + 4,
+          w * 0.7,
+          y + 1,
+          w,
+          y + 1,
+          w - 1,
+          y - 1,
+          0,
+          y - 1.5,
+          1 - w,
+          y - 1,
+        ],
+        teal,
+        edge,
+        0.42,
+      )
+      line([-w, y + 0.9, 1 - w, y, 0, y - 0.45, w - 1, y, w, y + 1], gilt, 0.29)
+      for (let s of [-1, 1]) dot(s * w, y + 1, 0.4, gilt)
+    }
+    for (const [y, w, h] of [
+      [12, 18, 8],
+      [20, 16, 7],
+      [27, 14, 7],
+      [34, 11, 6],
+      [40, 9, 7],
+    ]) {
+      box(-w, y, w * 2, h, y >= 40 ? edge : wall)
+      for (let x = 1 - w; x < w - 1; x += 2.7) box(x, y + 1, 1.15, 2.6, y >= 40 ? mid : glass)
+      roof(y + h, w + 2.5, w * 0.66)
+    }
+    for (let s of [-1, 1]) gable(10 * s, 19.8, 7.2, 5.5)
+    gable(0, 26.8, 11, 7.6)
+    for (let s of [-1, 1]) gable(8 * s, 33.8, 4.6, 3.8)
+    for (let y of [40.3, 43.5, 44.7]) box(-9.4, y, 18.8, 0.32, gilt)
+    for (let x = -9; x <= 9; x += 1.5) box(x, 43.4, 0.23, 1.5, gilt)
+    for (let x of [-6, 6]) dot(x, 41.9, 0.82, gilt)
+    poly([-11, 47, -7, 52.5, 7, 52.5, 11, 47], teal, edge, 0.45)
+    gable(0, 47, 5.6, 3.2)
+    for (let s of [-1, 1]) line([s * 6, 52.6, s * 7, 54.8, s * 6, 54], gilt, 0.86)
   }
 }
 
@@ -408,7 +622,7 @@ export function harbourBridge({ project, f, y, alt }, { box, line, dot, day, gol
     line([...arch(a, true), ...arch(b, true)], lit, 0.85)
     dot(...arch(a, true), 1.2, lit)
   }
-  for (let t of [-0.49, -0.36, -0.23, -0.12, 1.12]) line([...P(t, 0), ...P(t, 50)], edge, 10)
+  for (let t of [-0.57, -0.46, -0.35, -0.23, -0.12, 1.12, 1.19]) line([...P(t, 0), ...P(t, 50)], edge, 10)
   line([...P(-0.57, 50), ...P(1.19, 50)], edge, 12)
   line([...P(-0.57, 55), ...P(1.19, 55)], lit, 2)
   for (let t of [-0.027, 1.027]) {
@@ -422,11 +636,48 @@ export function harbourBridge({ project, f, y, alt }, { box, line, dot, day, gol
 
 // Seven arches along the mapped road between Westminster and the South Bank.
 export function westminsterBridge({ project, f, y, alt }, { line, dot, poly, day, gold, glow, rand }) {
-  const iron = day ? '#165566' : '#101833'
-  const trim = day ? '#67b79f' : gold ? '#f19550' : '#69baa2'
+  const iron = day ? '#266354' : '#101833'
+  const trim = day ? '#85baa0' : gold ? '#f19550' : '#69baa2'
   function span(t, height) {
     const [u, d] = project(51.500912 - 0.000114 * t, -0.123575 + 0.003578 * t)
     return [768 + (f * u) / d, y + (f * (alt - height)) / d]
+  }
+  // Victoria Embankment, following the mapped north bank beyond the bridge.
+  const bank = [
+    [51.50078, -0.123588],
+    [51.501645, -0.123647],
+    [51.502679, -0.12338],
+    [51.503956, -0.123107],
+    [51.504492, -0.122986],
+    [51.505377, -0.1223],
+  ]
+  for (let j = 1; j < bank.length; j++) {
+    const [u, d] = project(...bank[j - 1]),
+      [v, z] = project(...bank[j])
+    const at = (t, h) => {
+      const k = f / (d + (z - d) * t)
+      return [768 + k * (u + (v - u) * t), y + (alt - h) * k]
+    }
+    poly([...at(0, 0), ...at(1, 0), ...at(1, 6), ...at(0, 6)], day ? '#657280' : '#1a1c39', iron, 0.8)
+    line([...at(0, 6), ...at(1, 6)], trim, 2)
+    for (let i = 0; i < 6; i++) {
+      const t = (i + 0.5) / 6
+      const r = f / (d + (z - d) * t)
+      line([...at(t, 6), ...at(t, 13)], iron, 1.2 * r)
+      for (const [offset, height] of [
+        [-3, 13],
+        [3, 14],
+        [0, 17],
+      ]) {
+        const [x, b] = at(t, height)
+        dot(x + r * offset, b, 4.8 * r, day ? '#194e54' : gold ? '#422240' : '#191b38')
+        dot(x + r * (offset - 0.7), b - r, 3.8 * r, day ? '#3c8470' : gold ? '#793651' : '#262a50')
+      }
+      const [x, b] = at(t + 0.05, 10)
+      line([...at(t + 0.05, 6), x, b], iron, 1.4)
+      if (!day) glow(x, b, r * 3, '#ffae5599')
+      dot(x, b, 0.56 * r, day ? '#ffeed7' : '#ffb760')
+    }
   }
   // East front of the Palace of Westminster. Project the narrow Gothic bays
   // and the two taller end pavilions over their mapped building footprints.
@@ -455,9 +706,18 @@ export function westminsterBridge({ project, f, y, alt }, { line, dot, poly, day
       }
     }
     for (const level of [6, 14, h - 2, h]) panel(a, b, level, level + 0.46, highlight)
-    const tip = h + (high ? 5 : 3)
+    const tip = h + (high ? (i % 3 === 0 ? 8 : 5) : 3)
     panel(a, a + 0.004, 5, tip - 2, highlight)
     poly([...front(a - 0.004, tip - 2), ...front(a + 0.002, tip), ...front(a + 0.009, tip - 2)], highlight)
+    for (let k = 0; k < 4; k++) {
+      const left = a + k * 0.0125
+      panel(left, left + 0.005, h, h + 1.15, stone)
+    }
+    if (high && i % 3 === 0) {
+      panel(a - 0.01, a + 0.015, h - 7, h + 4, stone)
+      for (const x of [a - 0.011, a + 0.013]) line([...front(x, h - 7), ...front(x, h + 6)], highlight, 1.6)
+      poly([...front(a - 0.011, h + 4), ...front(a, h + 9), ...front(a + 0.015, h + 4)], iron)
+    }
   }
   line([...front(-0.4, 4), ...front(1, 4), ...span(0, 6)], iron, 13)
   line([...front(-0.4, 6), ...front(1, 6), ...span(0, 8)], highlight, 2)
@@ -466,7 +726,8 @@ export function westminsterBridge({ project, f, y, alt }, { line, dot, poly, day
     const height = rand() * 94
     line([x, v + height, x + 3 + 13 * rand(), v + height], highlight + '88', 1.5)
   }
-  line([...span(-0.15, 9), ...span(0, 10)], iron, 11)
+  poly([...span(-0.15, 4), ...span(-0.15, 10), ...span(0, 11), ...span(0, 1)], stone)
+  line([...span(-0.15, 9), ...span(0, 10)], iron, 8)
   for (let i = 0; i < 7; i++) {
     const t = i / 7
     const scale = span(t, 0)[1] - span(t, 1)[1]
@@ -483,6 +744,11 @@ export function westminsterBridge({ project, f, y, alt }, { line, dot, poly, day
     line([...span(t, 0), ...span(t, 8)], day ? '#ae977b' : '#614463', 2.5 * scale)
     line([...span(t, 10), ...span(t + 1 / 7, 10)], iron, 3 * scale)
     line([...span(t, 11), ...span(t + 1 / 7, 11)], trim, 0.5 * scale)
+    for (let k = 1; k < 12; k++) {
+      const u = t + k / 84
+      line([...span(u, 11), ...span(u, 12.4)], iron, 0.25 * scale)
+    }
+    line([...span(t, 12.4), ...span(t + 1 / 7, 12.4)], trim, 0.32 * scale)
     line([...span(t, 10), ...span(t, 15)], iron, 0.55 * scale)
     const [x, v] = span(t, 15)
     if (!day) glow(x, v, 6 * scale, '#ffae3877')
