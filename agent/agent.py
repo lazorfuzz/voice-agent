@@ -45,7 +45,6 @@ import light_fx
 import personas
 import commands_freq      # frequent-command pills: voice turns that ran tools feed them too
 import convo_log          # daily transcript log — the dream loop mines it nightly
-import announce_queue     # async announcements (dream decisions, finished briefs)
 import automations        # scheduled routines the dream loop / user create
 import session_db as db   # the poller reads finished sessions to announce them
 import config             # which integrations are enabled -> which tools to expose
@@ -1015,7 +1014,7 @@ class Assistant(Agent):
         scheduled time — use it for any "remind me" / "text me" request. kind 'device' runs a
         device action (tool = control_lights / set_thermostat_temperature / set_thermostat_mode
         / control_roomba / feed_cat / tesla_climate / tesla_lock / doordash_order). kind
-        'brief' researches `task` and reads the result to the user.
+        'brief' researches `task` and posts the result in Activity in the web app.
 
         Args:
             name: short memorable name (e.g. "night lights").
@@ -2025,25 +2024,6 @@ async def entry(ctx: agents.JobContext):
     is_watch = (ctx.room.name or "") == "watch"
     if not ambient and not is_watch:
         await session.say(personas.pick_greeting(persona))
-        # Deliver anything that happened while no session was live — dream-loop decisions,
-        # finished daily briefs — as one natural spoken update right after the greeting.
-        pending = await asyncio.to_thread(announce_queue.drain)
-        if pending:
-            digest = "\n".join(f"- ({p.get('source','')}) {p['text']}" for p in pending)
-            try:
-                await session.generate_reply(
-                    instructions=(
-                        "While the user was away, these things happened (results of your own "
-                        "overnight work). Relay them naturally in a few short spoken sentences "
-                        "— lead with the most useful content (e.g. the actual brief), mention "
-                        "any new routines you set up and that saying 'remove the <name> "
-                        "automation' undoes them. Never say 'agent', 'session', or 'queue'. "
-                        f"Items:\n{digest}"
-                    ),
-                    tool_choice="none",
-                )
-            except Exception:
-                pass
 
     # Real-time Ring motion/ding -> fresh snapshot + Gemma description -> announce, but ONLY while
     # this session is live (the handler is registered here and torn down on shutdown, so it's
@@ -2098,6 +2078,8 @@ async def entry(ctx: agents.JobContext):
                 rows = db.list_recent(limit=20)
                 seen_names = set()   # legacy case-duplicate rows must not announce twice
                 for r in rows:
+                    if db.is_brief(r):
+                        continue
                     if r["status"] not in ("done", "error"):
                         continue
                     if r["name"].lower() in seen_names:

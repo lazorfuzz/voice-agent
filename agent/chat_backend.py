@@ -86,7 +86,7 @@ _ALL_TOOLS = [
           "a device action (tool = control_lights / set_thermostat_temperature / "
           "set_thermostat_mode / control_roomba / feed_cat / tesla_climate / tesla_lock / "
           "doordash_order, args_json = its arguments as JSON). kind 'brief' researches `task` "
-          "and reads the result to the user. "
+          "and posts the result in Activity in the web app. "
           "`cron` sets WHEN, always: 5 fields 'min hour day-of-month month day-of-week'. "
           "Every day at 09:30 = '30 9 * * *'. A specific date like November 1 at 09:00 = "
           "'0 9 1 11 *' (day THEN month) — a dated request needs the day and month fields, "

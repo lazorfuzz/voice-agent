@@ -197,6 +197,20 @@ names, kinds and schedules. The request sets `store` to `false`. The planner
 reads the key file at runtime and skips planning if the request fails.
 </details>
 
+## Activity
+
+The bell in the web app opens the latest 200 updates, including overnight
+reviews, scheduled device runs, reminders and research briefs. Opening a result
+marks it read in the current browser. **Mark all read** applies to the selected
+filter. The app checks for updates once a minute while visible and every 15
+seconds while the panel is open.
+
+The scheduler and job workers append to `agent/announce_queue.json` under a
+file lock. This keeps pending results from earlier installations. Voice
+sessions no longer consume that file or announce scheduled briefs. Reminders
+still use iMessage. The web UI reads `/commands/activity` through the same
+authenticated public route as the frequent commands list.
+
 ## Configuration
 
 Settings live in **`agent/.env.local`** for the native macOS path (copy it from

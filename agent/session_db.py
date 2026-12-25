@@ -51,7 +51,8 @@ def init():
         pass  # column already exists — ignore
     # origin: WHERE the dispatch came from, so its result can be delivered back there.
     # "" / NULL = voice or web chat (announced in-session); "imessage:<chat_guid>" =
-    # texted in, and the reply must be sent to that conversation.
+    # texted in, and the reply must be sent to that conversation. Scheduled
+    # work uses "brief:<name>" and reports only to Activity.
     try:
         with _conn() as c:
             c.execute("ALTER TABLE sessions ADD COLUMN origin TEXT")
@@ -93,6 +94,10 @@ def set_running(name, message):
         )
 
 
+def is_brief(row):
+    return (row.get("origin") or "").startswith("brief:")
+
+
 def finish(name, session_id, status, output):
     """Called by the detached runner when an opencode run completes."""
     with _conn() as c:
@@ -103,6 +108,14 @@ def finish(name, session_id, status, output):
                WHERE name=? COLLATE NOCASE""",
             (session_id, status, output, time.time(), name),
         )
+        row = c.execute("SELECT origin FROM sessions WHERE name=? COLLATE NOCASE", (name,)).fetchone()
+    # The detached job can outlive the scheduler. Publish from the worker,
+    # with the origin already visible to any concurrent voice poller.
+    if row and is_brief(dict(row)):
+        import activity
+        failed = status != "done" or not output.strip() or output == "(no output)"
+        activity.add("The brief could not be completed." if failed else output,
+                     "brief", title=row["origin"][6:], status="error" if failed else "")
 
 
 def get(name):

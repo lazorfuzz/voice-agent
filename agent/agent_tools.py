@@ -49,7 +49,7 @@ def _route(task: str, history: str = "") -> str:
     Fails to "" (new session), because that is the safe direction: a needless new session
     wastes work, but wrongly continuing an unrelated session corrupts it.
     """
-    recent = [r for r in db.list_recent(limit=ROUTE_CANDIDATES) if r.get("name")]
+    recent = [r for r in db.list_recent(limit=ROUTE_CANDIDATES) if r.get("name") and not db.is_brief(r)]
     if not recent:
         return ""
     now = time.time()
@@ -107,6 +107,11 @@ def dispatch(name: str, task: str, origin: str = "", history: str = "") -> str:
         return describe_session(existing.split(":", 1)[1])
     if existing:
         return send_message(existing, task)
+    return start_session(name, task, origin)
+
+
+def start_session(name, task, origin):
+    """Scheduled briefs start their own job without conversational routing."""
     workdir = os.path.join(WS, _slug(name))
     name = db.create(name, task, workdir, origin)   # canonical casing if the session already exists
     _launch(name, workdir, "NEW", task)

@@ -6,6 +6,7 @@ import {
 import { useRoom } from './useRoom.js'
 import Presence from './Presence.jsx'
 import Preferences from './Preferences.jsx'
+import Activity from './Activity.jsx'
 import { Penthouse, useSky } from './Penthouse.jsx'
 
 function Dialog({ title, close, children }) {
@@ -124,6 +125,7 @@ export default function App() {
             <button className="circle" disabled={r.sending || r.connecting} aria-label="New chat" title="New chat"
               onClick={() => setPanel('New chat')}><SquarePen /></button>
           )}
+          <Activity />
           <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><SlidersHorizontal /></button>
         </div>
       </header>

@@ -4,9 +4,9 @@ any recurring pattern is worth automating on the user's behalf:
 
   - repeated device habits  -> a scheduled device action ("lights off at 23:00")
   - repeated info requests  -> a daily brief (a background research session whose result
-                               is queued and spoken when the user next connects)
+                               appears in Activity in the web app)
 
-Everything it does is announced via announce_queue, and every automation can be undone by
+Results are saved in Activity, and every automation can be undone by
 voice ("remove the X automation"), so the loop stays transparent and reversible.
 """
 import json
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
 
-import announce_queue
+import activity
 import automations
 import config
 import convo_log
@@ -44,8 +44,7 @@ set_thermostat_mode args: mode (heat/cool/auto/off). doordash_order args: store_
 restaurant name), item_query (exact item), quantity, max_total_cents (price cap incl. tip) — \
 THIS SPENDS MONEY: propose only on an explicit user wish, never from inferred patterns; it \
 will be created paused for the user to approve.
-- "brief": a daily research brief prepared at HH:MM and read to the user when they next \
-connect. spec = {{"task": <clear research instruction ending with 'Reply in 3-5 short spoken \
+- "brief": a daily research brief prepared at HH:MM and posted in Activity. spec = {{"task": <clear research instruction ending with 'Reply in 3-5 short \
 sentences.'>}}. Good for topics the user asks about repeatedly (weather, markets, news on X).
 
 EXISTING automations (do NOT duplicate these or anything close to them):
@@ -120,12 +119,24 @@ def _digest(records: list[dict], limit=120) -> str:
 
 
 def main():
+    try:
+        _plan()
+    except Exception as exc:
+        activity.add("The overnight review couldn’t finish. Check the planner logs.",
+                     "dream", status="error")
+        print(f"[dream] review failed: {type(exc).__name__}", flush=True)
+        raise
+
+
+def _plan():
     # normally mines yesterday (the runner fires at DREAM_AT, deep of night); an explicit
     # YYYY-MM-DD argv lets us dry-run against any day's transcript.
     yesterday = (sys.argv[1] if len(sys.argv) > 1
                  else time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400)))
     records = convo_log.read_day(yesterday)
     if len(records) < 4:
+        activity.add("There wasn’t enough conversation yesterday to suggest a new routine.",
+                     "dream", status="skipped")
         print(f"[dream] {yesterday}: only {len(records)} records — nothing to learn, skipping")
         return
 
@@ -139,13 +150,11 @@ def main():
     raw = _llm(prompt)
     m = re.search(r"\{.*\}", raw, re.DOTALL)
     if not m:
-        print(f"[dream] no JSON in reply: {raw[:200]!r}")
-        return
-    try:
-        proposals = (json.loads(m.group()).get("proposals") or [])[:MAX_NEW_PER_NIGHT]
-    except Exception as e:
-        print(f"[dream] bad JSON: {e}")
-        return
+        raise ValueError("Missing overnight plan")
+    proposals = json.loads(m.group())["proposals"]
+    if not isinstance(proposals, list):
+        raise ValueError("Invalid overnight proposals")
+    proposals = proposals[:MAX_NEW_PER_NIGHT]
 
     allowed = set(automations._allowed_tools()) & automations.DREAM_TOOLS
     created = []
@@ -169,22 +178,19 @@ def main():
         except Exception as e:
             print(f"[dream] skipped bad proposal {p!r}: {e}")
 
+    if not proposals:
+        activity.add("No new patterns stood out in yesterday’s conversations. Your routines stayed the same.",
+                     "dream", status="unchanged")
+    elif len(created) < len(proposals):
+        activity.add("One or more suggestions couldn’t be scheduled. Existing routines are still available.",
+                     "dream", status="error")
     for p in created:
-        what = ("a brief" if p["kind"] == "brief"
-                else "a reminder" if p["kind"] == "reminder" else "a routine")
-        # Speak the schedule, never raw cron — describe_schedule renders "daily at 09:30".
         when = automations.describe_schedule({"cron": p["cron"]})
         money = (p.get("spec") or {}).get("tool") in automations.MONEY_TOOLS
+        detail = f"{when.capitalize()}. {p.get('why', '')}".strip()
         if money:
-            announce_queue.add(
-                f"Overnight I noticed {p.get('why', 'a pattern')} — I prepared an order "
-                f"routine called '{p['name']}' {when}, but it's PAUSED and no money "
-                f"moves until you say 'enable the {p['name']} automation'.", source="dream")
-        else:
-            announce_queue.add(
-                f"Overnight I noticed {p.get('why', 'a pattern')} — so I set up {what} called "
-                f"'{p['name']}' that runs {when}. Say 'remove the {p['name']} automation' "
-                f"any time to undo it.", source="dream")
+            detail += " No order will be placed until you enable this routine."
+        activity.add(detail, "dream", title=p["name"], status="paused" if money else "created")
     print(f"[dream] done: {len(created)} automation(s) created")
 
 

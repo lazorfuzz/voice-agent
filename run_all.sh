@@ -181,7 +181,7 @@ fi
 # but it has no SIGHUP re-exec handler and restarting it would drop a live call — so it is
 # left alone deliberately. Restart it by hand after changing agent code if voice is affected.
 # Automations runner: fires scheduled routines/briefs (30s tick) and spawns the nightly
-# dream job after midnight. Announcements queue up for the next voice session.
+# dream job after midnight. Results appear in Activity in the web app.
 # Cerebras rate-limit proxy: absorbs 429s with backoff so opencode never sees them.
 # opencode misreads the Cerebras 429 wording ("too many tokens processed") as a CONTEXT
 # OVERFLOW, marks it non-retryable, and kills the session with "Session too large to

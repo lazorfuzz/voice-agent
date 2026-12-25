@@ -4,11 +4,11 @@ An automation is {id, name, kind, cron, spec, enabled, once, created_by, last_ru
   kind "reminder": spec = {text}     — texts the user at the scheduled time
   kind "device": spec = {tool, args} — an allowlisted device action (lights, thermostat, ...)
   kind "brief":  spec = {task}       — a daily research brief; dispatched to a background
-                                       opencode session, its result queued for announcement.
+                                       OpenCode session, with the result saved in Activity.
 
 Store is a small flock'd JSON (two writers: the runner and the voice worker's manage tools).
 The RUNNER (python automations.py run, started by run_all.sh) ticks every 30s, fires due
-automations once per local day, follows dispatched briefs to completion, and at midnight
+automations at their scheduled times, and once each night
 spawns dream.py — the nightly job that mines the day's conversations for new automations.
 """
 import fcntl
@@ -19,6 +19,8 @@ import sys
 import time
 import re
 import uuid
+
+import activity
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -116,7 +118,7 @@ def _norm(name: str) -> str:
 # dream-proposable at the user's request, but see MONEY_TOOLS below for its guardrails.
 DREAM_TOOLS = {"control_lights", "set_thermostat_temperature", "set_thermostat_mode",
                "control_roomba", "feed_cat", "doordash_order"}
-# Money moves: result is ALWAYS queued for announcement (success, skip, or failure — a
+# Money moves: result is ALWAYS recorded in Activity (success, skip, or failure — a
 # breakfast order silently not arriving is the worst outcome), and dream-created ones
 # start PAUSED so no order is ever placed without the user explicitly enabling it.
 MONEY_TOOLS = {"doordash_order"}
@@ -299,69 +301,56 @@ def _mark_ran(auto_id: str, minute: str):
 # Runner
 # ---------------------------------------------------------------------------
 def _execute(a: dict):
-    import announce_queue
-    if a["kind"] == "device":
-        tool = a["spec"].get("tool")
-        fn = _allowed_tools().get(tool)
-        if not fn:
+    name = a["name"]
+    kind = a["kind"]
+    spec = a["spec"]
+    tool = spec.get("tool", "")
+    try:
+        if kind == "device":
+            fn = _allowed_tools().get(tool)
+            if not fn:
+                result, status = "The device integration is unavailable.", "error"
+            else:
+                result = str(fn(spec.get("args") or {}))
+                # Device adapters return conversational text, including partial failures.
+                if tool in MONEY_TOOLS and "I skipped it" in result:
+                    status = "skipped"
+                elif re.search(r"couldn['’]t|didn['’]t respond|failed|offline|no order went in|"
+                               r"unreachable|didn['’]t go through", result, re.I):
+                    status = "error"
+                else:
+                    status = ""
+        elif kind == "reminder":
+            import notify
+            text = spec.get("text") or name
+            sent = notify.imessage(text)
+            result = text if sent else f"iMessage delivery failed. {text}"
+            status = "sent" if sent else "error"
+        elif kind == "brief":
+            _start_brief(a)
             return
-        try:
-            result = fn(a["spec"].get("args") or {})
-            print(f"[automations] ran device '{a['name']}': {result}", flush=True)
-            if tool in MONEY_TOOLS:
-                announce_queue.add(f"[{a['name']}] {result}", source="automation")
-        except Exception as e:
-            print(f"[automations] device '{a['name']}' failed: {e}", flush=True)
-            if tool in MONEY_TOOLS:
-                announce_queue.add(
-                    f"Heads up — the '{a['name']}' order didn't go through ({type(e).__name__}).",
-                    source="automation")
-    elif a["kind"] == "reminder":
-        import notify
-        text = (a["spec"] or {}).get("text") or a["name"]
-        ok = notify.imessage(text)
-        print(f"[automations] reminder '{a['name']}' sent={ok}", flush=True)
-        if not ok:                       # nothing reachable -> at least surface it in-app
-            announce_queue.add(text, source="automation")
-    elif a["kind"] == "brief":
-        import agent_tools
-        import session_db as db
-        sess = f"auto {a['name']}"
-        # Ground the agent in the current date/time: without it, briefs can't tell fresh
-        # sources from stale ones (observed: a market brief re-told the previous day's
-        # story because its scrape returned old headlines and it had no 'today' to check
-        # against). Demand recency explicitly.
-        today = time.strftime("%A, %B %d, %Y, %H:%M local time")
-        task = (f"Right now it is {today}. {a['spec'].get('task', '')} "
-                f"Only use information you can confirm is from today (or explicitly note "
-                f"when something is older). If your sources look stale, say so briefly "
-                f"rather than presenting old news as today's.")
-        agent_tools.dispatch(sess, task)
-        print(f"[automations] dispatched brief '{a['name']}'", flush=True)
-        _BRIEFS_IN_FLIGHT[sess] = (a["name"], time.time())
+        else:
+            return
+    except Exception as e:
+        print(f"[automations] {kind} '{name}' failed: {type(e).__name__}", flush=True)
+        result, status = "Kronik couldn't complete this run.", "error"
+    activity.add(result, "brief" if kind == "brief" else "automation",
+                 title=name, tool=tool or kind, status=status)
+    print(f"[automations] ran {kind} '{name}': {result}", flush=True)
 
 
-_BRIEFS_IN_FLIGHT: dict = {}     # session name -> (automation name, dispatched_at)
-
-
-def _follow_briefs():
-    """Queue finished briefs' results for the next session's announcements."""
-    import announce_queue
-    import session_db as db
-    for sess in list(_BRIEFS_IN_FLIGHT):
-        aname, t0 = _BRIEFS_IN_FLIGHT[sess]
-        s = db.get(sess)
-        if not s or time.time() - t0 > 1800:
-            _BRIEFS_IN_FLIGHT.pop(sess, None)
-            continue
-        if s["status"] == "running":
-            continue
-        _BRIEFS_IN_FLIGHT.pop(sess, None)
-        if s["status"] == "done":
-            out = (s.get("last_output") or "").strip()
-            announce_queue.add(f"[{aname}] {out[-2500:]}", source="brief")
-            # the in-call poller must not announce it a second time
-            db.mark_announced(sess, completed_at=s.get("updated_at"))
+def _start_brief(a):
+    import agent_tools
+    # Ground the agent in the current date/time: without it, briefs can't tell fresh
+    # sources from stale ones (observed: a market brief re-told the previous day's
+    # story because its scrape returned old headlines and it had no 'today' to check
+    # against). Demand recency explicitly.
+    today = time.strftime("%A, %B %d, %Y, %H:%M local time")
+    task = (f"Right now it is {today}. {a['spec'].get('task', '')} "
+            f"Only use information you can confirm is from today (or explicitly note "
+            f"when something is older). If your sources look stale, say so briefly "
+            f"rather than presenting old news as today's.")
+    agent_tools.start_session(f"auto {a['name']}", task, origin=f"brief:{a['name']}")
 
 
 def run_due(now=None):
@@ -421,7 +410,6 @@ def run_forever():
     while True:
         try:
             run_due()
-            _follow_briefs()
             _maybe_dream()
         except Exception as e:
             print(f"[automations] tick error: {e}", flush=True)

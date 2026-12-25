@@ -111,14 +111,22 @@ def _session_valid(cookie_header: str) -> bool:
 
 
 class TokenHandler(BaseHTTPRequestHandler):
-    def _send_response(self, status, body):
+    def _send_response(self, status, body, *, private=False):
         payload = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         # Explicit Content-Length: strict HTTP clients (the ESP32's esp_http_client) can't
         # frame a body delimited only by connection-close and error with INCOMPLETE_DATA.
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if private:
+            self.send_header("Cache-Control", "private, no-store")
+            # HTTPS uses the authenticated, same-origin proxy. Allow only the
+            # local development UI to read this feed across origins.
+            origin = self.headers.get("Origin", "")
+            if urlparse(origin).hostname in ("localhost", "127.0.0.1"):
+                self.send_header("Access-Control-Allow-Origin", origin)
+        else:
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(payload)
 
@@ -316,6 +324,15 @@ class TokenHandler(BaseHTTPRequestHandler):
             if q.get("keys", ["0"])[0] in ("1", "true"):
                 full = [{"key": p["key"], "label": p["label"]} for p in full]
             return self._send_response(200, {"personas": full})
+
+        if parsed.path == "/commands/activity":
+            if not self._remote_ok({}):
+                return self._send_response(401, {"error": "unauthorized"}, private=True)
+            import activity
+            items = activity.recent()
+            if "summary" in parse_qs(parsed.query):
+                items = [{"id": item["id"]} for item in items]
+            return self._send_response(200, {"items": items}, private=True)
 
         if parsed.path == "/commands":
             # frequently-used chat commands for the home-screen pills (usage data — gate remote)

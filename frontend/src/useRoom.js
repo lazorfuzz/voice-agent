@@ -16,6 +16,19 @@ const VOICE_PREVIEW_URL = sameOrigin ? '/voice_preview' : 'http://127.0.0.1:8790
 // Frequently-used chat commands (server-tracked) for the home-screen pills.
 const COMMANDS_URL = sameOrigin ? '/commands' : 'http://127.0.0.1:8790/commands'
 const _NGROK = sameOrigin ? { 'ngrok-skip-browser-warning': 'true' } : {}
+
+export async function fetchActivity(summary, signal) {
+  const response = await fetch(COMMANDS_URL + '/activity' + (summary ? '?summary=1' : ''), {
+    headers: _NGROK, cache: 'no-store', signal,
+  })
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? 'Sign in to see your activity.' : 'Couldn’t refresh activity.')
+    error.status = response.status
+    throw error
+  }
+  return (await response.json()).items
+}
+
 // Ring live-view WebRTC broker (WebSocket signalling + ICE servers).
 const LIVE_ICE_URL = sameOrigin ? '/live/ice' : 'http://127.0.0.1:8791/live/ice'
 const _wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:'

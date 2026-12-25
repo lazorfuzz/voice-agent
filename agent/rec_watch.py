@@ -3,7 +3,7 @@ runner). Polls the public availability endpoint through a release window and, th
 tickets appear for the target date, alerts through every channel we have:
   - iMessage (via Messages.app) — the one that reaches the user's phone in seconds
   - a macOS notification on this Mac
-  - the announce queue (spoken on the next voice session)
+  - Activity in the web app
 It only WATCHES and alerts with the booking link — actual checkout stays human
 (rec.gov prohibits automated purchase, and checkout is captcha-guarded anyway).
 
@@ -26,7 +26,7 @@ try:      # be self-sufficient: a watcher may be spawned by a runner started bef
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
 except Exception:
     pass
-import announce_queue
+import activity
 import notify
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
@@ -130,7 +130,7 @@ def main():
                f"Nothing will be watched until that's fixed.")
         print(f"[rec_watch] CONFIG ERROR: {msg}", flush=True)
         notify.imessage(msg)
-        announce_queue.add(msg, source="rec_watch")
+        activity.add(msg, source="rec_watch", title=label, status="error")
         return
     print(f"[rec_watch] probe ok: {n_records} schedule records for {date}", flush=True)
 
@@ -151,16 +151,16 @@ def main():
             print(f"[rec_watch] HIT: {msg}", flush=True)
             notify.imessage(msg)
             notify.mac_notification("Tickets open!", f"{label} — {date}. Link sent via iMessage.")
-            announce_queue.add(
+            activity.add(
                 f"Tickets for {label} on {date} opened up — I pinged your phone with the "
                 f"booking link the moment they dropped. Earliest slots: {summary}.",
-                source="rec_watch")
+                source="rec_watch", title=label)
             return
         time.sleep(10)
     print(f"[rec_watch] window closed with no availability for {date}", flush=True)
-    announce_queue.add(
+    activity.add(
         f"I watched the {label} release for {date} but no tickets showed up during the "
-        f"drop window.", source="rec_watch")
+        f"drop window.", source="rec_watch", title=label)
 
 
 if __name__ == "__main__":
