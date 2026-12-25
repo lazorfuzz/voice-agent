@@ -7,11 +7,14 @@ Names are free-form ("bedside 2", "living room lamp") and matched fuzzily, so a 
 command can target one light ("bedside 1"), a group by shared words ("bedside",
 "living room"), or everything ("all"/empty). IPs are DHCP so we resolve MAC->IP by LAN
 broadcast at first use and re-discover automatically if a light stops answering."""
-import os
+import ipaddress
 import json
+import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -38,76 +41,121 @@ _LIGHTS = _parse_lights()
 
 _lock = threading.Lock()
 _ip_by_mac: dict[str, str] = {}
+_HINTS = Path.home() / ".cache" / "kronik" / "wiz.json"
+
+
+def _read_hints():
+    """Addresses are only candidates for getPilot, never write destinations."""
+    try:
+        data = json.loads(_HINTS.read_text())
+        if isinstance(data, dict):
+            return {mac: ip for mac, ip in data.items() if isinstance(ip, str)}
+        return {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _remember(found):
+    current = _read_hints()
+    saved = {mac: found.get(mac) or current.get(mac) for _, mac in _LIGHTS
+             if mac in found or mac in current}
+    if not saved or saved == current:
+        return
+    try:
+        _HINTS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=_HINTS.parent, delete=False) as f:
+            json.dump(saved, f)
+        os.replace(f.name, _HINTS)
+    except OSError:
+        pass  # Read-only installs can still discover bulbs normally.
 
 
 def _send(ip, method, params=None, timeout=1.0):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(timeout)
     try:
-        s.sendto(json.dumps({"method": method, "params": params or {}}).encode(), (ip, _PORT))
-        data, _ = s.recvfrom(4096)
-        return json.loads(data.decode())
+        s.connect((ip, _PORT))
+        s.send(json.dumps({"method": method, "params": params or {}}).encode())
+        reply = json.loads(s.recv(4096))
+        if reply.get("method") != method or not isinstance(reply.get("result"), dict):
+            raise ValueError("Unexpected WiZ reply")
+        return reply
     finally:
         s.close()
 
 
-def _check_neighbors(missing):
-    """Use macOS's address cache when a configured bulb misses Wi-Fi broadcasts.
-
-    DHCP may have reused the address. Verify the bulb's MAC before allowing writes.
-    """
-    if not missing or sys.platform != "darwin":
-        return {}
+def _matches(ip, mac, expected=None):
     try:
-        rows = subprocess.check_output(
-            ["/usr/sbin/arp", "-an"], text=True, timeout=1, stderr=subprocess.DEVNULL
-        ).splitlines()
-    except (OSError, subprocess.SubprocessError):
+        pilot = _send(ip, "getPilot", timeout=0.65)["result"]
+        return pilot.get("mac", "").lower() == mac and all(
+            pilot.get(k) == v for k, v in (expected or {}).items()
+        )
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
+def _check_neighbors(missing):
+    """Check known bulbs only. DHCP may have assigned a saved IP to another device."""
+    if not missing:
         return {}
-    confirmed = {}
-    for row in rows:
-        fields = row.split()
-        if len(fields) < 4 or fields[2] != "at":
-            continue
-        mac = "".join(part.zfill(2) for part in fields[3].lower().split(":"))
-        if mac not in missing:
-            continue
-        ip = fields[1].strip("()")
+    candidates = {}
+    if sys.platform == "darwin":
         try:
-            pilot = _send(ip, "getPilot", timeout=0.45)["result"]
-            if pilot.get("mac", "").lower() == mac:
+            rows = subprocess.check_output(
+                ["/usr/sbin/arp", "-an"], text=True, timeout=1, stderr=subprocess.DEVNULL
+            ).splitlines()
+        except (OSError, subprocess.SubprocessError):
+            rows = []
+        for row in rows:
+            fields = row.split()
+            if len(fields) >= 4 and fields[2] == "at":
+                mac = "".join(part.zfill(2) for part in fields[3].lower().split(":"))
+                if mac in missing:
+                    candidates[mac] = fields[1].strip("()")
+    saved = _read_hints()
+    confirmed = {}
+    for mac in missing:
+        for ip in dict.fromkeys([candidates.get(mac), saved.get(mac)]):
+            if not ip:
+                continue
+            try:
+                address = ipaddress.IPv4Address(ip)
+            except ValueError:
+                continue
+            if address.is_private and not address.is_loopback and _matches(ip, mac):
                 confirmed[mac] = ip
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            continue
+                break
     return confirmed
 
 
 def _discover():
-    """Broadcast getPilot and map every responding WiZ MAC -> IP."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    s.settimeout(0.4)
-    msg = json.dumps({"method": "getPilot", "params": {}}).encode()
-    # Re-read at call time (not just the import-time _BROADCAST): if this module is imported
-    # before .env.local is loaded, the module-level default would otherwise be frozen.
+    """Try both WiZ read methods, then check known addresses for missing bulbs."""
     broadcast = os.environ.get("WIZ_BROADCAST", _BROADCAST)
+    wanted = {mac for _, mac in _LIGHTS}
     found = {}
-    try:
-        for _ in range(2):                      # UDP is lossy; two rounds is plenty on a LAN
-            s.sendto(msg, (broadcast, _PORT))
-            while True:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for method in ("getPilot", "getSystemConfig"):
+            msg = json.dumps({"method": method, "params": {}}).encode()
+            try:
+                s.sendto(msg, (broadcast, _PORT))
+            except OSError:
+                break  # Direct checks can still work when broadcast is blocked.
+            deadline = time.monotonic() + 0.65
+            while (remaining := deadline - time.monotonic()) > 0:
+                s.settimeout(remaining)
                 try:
-                    data, addr = s.recvfrom(4096)
-                    mac = json.loads(data.decode()).get("result", {}).get("mac", "").lower()
-                    if mac:
-                        found[mac] = addr[0]
+                    data, (ip, port) = s.recvfrom(4096)
+                    reply = json.loads(data)
+                    mac = reply["result"]["mac"].lower()
+                    if port == _PORT and reply["method"] in ("getPilot", "getSystemConfig") and mac:
+                        found[mac] = ip
                 except socket.timeout:
                     break
-                except Exception:
-                    pass
-    finally:
-        s.close()
-    found.update(_check_neighbors({mac for _, mac in _LIGHTS} - found.keys()))
+                except (ValueError, KeyError, AttributeError, TypeError):
+                    continue
+    found.update(_check_neighbors(wanted - found.keys()))
+    _remember(found)
     return found
 
 
@@ -127,10 +175,14 @@ def _call(mac, method, params=None):
     if ip:
         for _ in range(2):
             try:
-                return _send(ip, method, params)
-            except Exception:
+                reply = _send(ip, method, params)
+                if method == "getPilot" and reply["result"].get("mac", mac).lower() != mac:
+                    break
+                return reply
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
                 pass
     with _lock:
+        _ip_by_mac.pop(mac, None)
         _ip_by_mac.update(_discover())
         ip = _ip_by_mac.get(mac)
     if not ip:
@@ -282,14 +334,27 @@ def status(which=None) -> str:
 
 def _apply(targets, params):
     """Send `params` to each (name, mac); return the targets that did not confirm."""
-    failed = []
+    # A scheduler can run for weeks. Verify old addresses before the first
+    # write, and rediscover the whole missing group together on a DHCP change.
+    for _, mac in targets:
+        ip = _ip_by_mac.get(mac)
+        if ip and not _matches(ip, mac):
+            with _lock:
+                if _ip_by_mac.get(mac) == ip:
+                    _ip_by_mac.pop(mac)
     missing = _missing(targets)
+    failed = []
     for name, mac in targets:
-        try:
-            if mac in missing or not _call(mac, "setPilot", params).get("result", {}).get("success"):
-                failed.append((name, mac))
-        except Exception:
-            failed.append((name, mac))
+        ip = _ip_by_mac.get(mac)
+        if ip and mac not in missing:
+            try:
+                if _send(ip, "setPilot", params)["result"].get("success"):
+                    continue
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                # A lost acknowledgement need not mean a failed command.
+                if _matches(ip, mac, params):
+                    continue
+        failed.append((name, mac))
     return failed
 
 
@@ -345,10 +410,7 @@ def control(action, brightness=None, color=None, which=None, retries=1,
         params["dimming"] = max(1, min(100, int(brightness)))
 
     failed = _apply(lights, params)
-    # Spaced retry of ONLY the lights that didn't confirm. _call already retries the UDP
-    # send twice and re-discovers the IP, so anything still failing here was unreachable for
-    # longer than that — a bulb that is briefly asleep, or Wi-Fi congestion. Waiting a couple
-    # of seconds and asking again fixes those.
+    # Retry only unconfirmed lights after a delay to tolerate Wi-Fi drops.
     # Default 1: voice and chat get one retry, which costs nothing on the normal path (it
     # only waits when a light actually failed) and recovers the common transient miss.
     # Scheduled automations pass more, because nobody is waiting on them and a silent miss

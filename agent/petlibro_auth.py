@@ -31,8 +31,6 @@ async def main():
 
     print("\nLogging in…")
     info = await P.probe()
-    if P._session:
-        await P._session.close()
     print("✓ Logged in. Token + password hash saved to agent/.env.local (plaintext discarded).\n")
     print("Feeders on your account:")
     for d in info["devices"]:

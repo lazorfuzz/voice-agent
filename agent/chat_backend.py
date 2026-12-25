@@ -32,7 +32,7 @@ import automations
 import personas
 import config
 
-# The device cloud tools (ring/tesla/petlibro) are async and cache an aiohttp session bound to a
+# The device cloud tools (ring/tesla) are async and cache an aiohttp session bound to a
 # single event loop, so run them on ONE persistent background loop — not asyncio.run() per call,
 # which would strand the cached session on a closed loop and break the next request.
 _aioloop = None

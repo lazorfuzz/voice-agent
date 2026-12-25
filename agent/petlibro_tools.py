@@ -6,9 +6,9 @@ MD5 HASH (not the plaintext password, which is discarded) so the session can sil
 re-login when the token expires — otherwise "feed the cat" would break whenever it lapses.
 Set up once with petlibro_auth.py.
 """
-import asyncio
 import hashlib
 import json
+import logging
 import os
 import uuid
 
@@ -18,10 +18,8 @@ _ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
 BASE = "https://api.us.petlibro.com"
 _APP_SN = "c35772530d1041699c87fe62348507a8"
 
-_lock = asyncio.Lock()
-_session = None
 _token = None
-_device = None   # cached (id, deviceSn, name)
+_log = logging.getLogger(__name__)
 
 
 def md5(pw: str) -> str:
@@ -51,11 +49,12 @@ def _headers(token=None):
 
 
 async def _post(path, body, token=None):
-    global _session
-    if _session is None:
-        _session = aiohttp.ClientSession()
-    async with _session.post(BASE + path, json=body, headers=_headers(token)) as r:
-        return await r.json()
+    # Scheduled calls run in fresh event loops. Cache only the token, since
+    # aiohttp sessions and their connectors belong to the loop that created them.
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(BASE + path, json=body, headers=_headers(token)) as r:
+            return await r.json()
 
 
 async def login() -> str:
@@ -89,6 +88,8 @@ async def _call(path, body):
 
 async def devices() -> list:
     d = await _call("/device/device/list", {})
+    if d.get("code") != 0:
+        raise RuntimeError("PetLibro device lookup failed")
     return d.get("data", []) or []
 
 
@@ -103,10 +104,11 @@ async def _first():
 def _resilient(fn):
     async def wrap(*a, **k):
         if not os.environ.get("PETLIBRO_EMAIL") or not os.environ.get("PETLIBRO_PWD_MD5"):
-            return "The cat feeder isn't linked yet — run agent/petlibro_auth.py to log in."
+            return "Couldn't reach the cat feeder. Run agent/petlibro_auth.py to link it."
         try:
             return await fn(*a, **k)
         except Exception as e:
+            _log.warning("PetLibro %s failed (%s)", fn.__name__, type(e).__name__)
             return f"Couldn't reach the cat feeder just now ({type(e).__name__}). Try again shortly."
     wrap.__name__ = fn.__name__
     return wrap
@@ -150,12 +152,21 @@ async def status() -> str:
 async def feed(portions: int = 1) -> str:
     d = await _first()
     if not d:
-        return "No PetLibro feeder found on the account."
+        return "Couldn't find a PetLibro feeder on the account."
     sn, name = d["deviceSn"], d.get("name", "the feeder")
+    if not d.get("online"):
+        return f"{name} is offline or unavailable. No feeding request was sent."
     cap = int(d.get("maxFeedingCup") or 12)
     n = max(1, min(int(portions or 1), cap))
-    d = await _call("/device/device/manualFeeding",
-                    {"deviceSn": sn, "grainNum": n, "requestId": uuid.uuid4().hex})
+    try:
+        d = await _call("/device/device/manualFeeding",
+                        {"deviceSn": sn, "grainNum": n, "requestId": uuid.uuid4().hex})
+        if not isinstance(d, dict) or "code" not in d:
+            raise ValueError("Missing feeding confirmation")
+    except Exception as e:
+        # A lost response can follow a successful dispense. Never retry blindly.
+        _log.warning("PetLibro feed unconfirmed (%s)", type(e).__name__)
+        return "Couldn't confirm the feeding. Check the feeder history before feeding again."
     if d.get("code") != 0:
         return f"Couldn't feed right now ({d.get('msg', 'error')})."
     return f"Fed the cat — dispensed {n} portion{'s' if n != 1 else ''} from {name}."
