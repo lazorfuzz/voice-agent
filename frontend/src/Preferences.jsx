@@ -175,7 +175,6 @@ export default function Preferences({ r, who, close }) {
 
         {document.documentElement.dataset.city && <div className="fieldTop">
           <span className="fieldHint">Skyline · {document.documentElement.dataset.city}</span>
-          <a className="linkBtn" href="/landscape/credits.html" target="_blank" rel="noreferrer">Map credits</a>
         </div>}
         <button className="primary" onClick={close}>Done</button>
         {location.hostname.endsWith('.ngrok.app') && (
