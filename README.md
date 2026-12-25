@@ -132,7 +132,7 @@ bash scripts/serve_mlx.sh mlx-community/Qwen3-8B-4bit   # or a local model path
 ```
 
 The reference deployment uses [Qwen4 35B-A3B, 4-bit MLX text](https://huggingface.co/mlx-community/Qwen4-35B-A3B-4bit-text)
-for chat, local summaries and overnight planning. It uses a single
+for chat and local summaries. It uses a single
 MLX service so these workloads share the same weights. The tested runtime is MLX
 0.32.5 with mlx-lm [revision 7b35ab5](https://github.com/ml-explore/mlx-lm/commit/7b35ab57159442082a64f0a8282ea61b4940cd17).
 
@@ -179,6 +179,22 @@ Resuming an old session can include its earlier local history. The chat proxy
 keeps its existing credentials. For local jobs, register the served model in
 OpenCode and use its provider/model ID, clearing both optional settings above.
 An absolute path under the provider `mlx-local` starts with `mlx-local//`.
+
+### Overnight planning
+
+The nightly planner defaults to `LLM_MODEL`. The reference deployment uses
+the OpenAI Responses API with the following settings in `agent/.env.local`.
+
+```dotenv
+DREAM_OPENAI_MODEL=gpt-6.3-astra
+DREAM_REASONING_EFFORT=medium
+DREAM_OPENAI_KEY_FILE="${OPENCODE_OPENAI_KEY_FILE}"
+```
+
+This sends OpenAI up to 120 entries from yesterday's voice log (up to 200
+characters each), the available device tool names and existing automation
+names, kinds and schedules. The request sets `store` to `false`. The planner
+reads the key file at runtime and skips planning if the request fails.
 </details>
 
 ## Configuration
