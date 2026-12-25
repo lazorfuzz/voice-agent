@@ -132,7 +132,7 @@ bash scripts/serve_mlx.sh mlx-community/Qwen3-8B-4bit   # or a local model path
 ```
 
 The reference deployment uses [Qwen4 35B-A3B, 4-bit MLX text](https://huggingface.co/mlx-community/Qwen4-35B-A3B-4bit-text)
-for chat, local summaries, overnight planning and OpenCode jobs. It uses a single
+for chat, local summaries and overnight planning. It uses a single
 MLX service so these workloads share the same weights. The tested runtime is MLX
 0.32.5 with mlx-lm [revision 7b35ab5](https://github.com/ml-explore/mlx-lm/commit/7b35ab57159442082a64f0a8282ea61b4940cd17).
 
@@ -152,15 +152,33 @@ The launcher maps legacy 0GM requests to Qwen4 and exits on generation
 thread failure so the service supervisor can restart it. Keep this listener
 on loopback. The reference deployment uses an authenticated proxy on port 8080.
 
-Set `LLM_MODEL` to the served model path. Register the same path in OpenCode's
-local provider and set `OPENCODE_MODEL` to its provider/model ID. An absolute
-model path under the provider `mlx-local` starts with `mlx-local//`.
+Set `LLM_MODEL` to the served model path.
 To check the configured local chat model on port 8081 without dispatching any
 actions, run `.venv/bin/python dev/chat_regression.py chat /tmp/chat-check.jsonl`
 with a fresh output path. The fixtures assume the reference home's integrations.
 
-To override the model for voice only, set `VOICE_LLM_MODEL` and `VOICE_LLM_URL`. If you expose
+To override the model for voice and the session router and chat checks, set
+`VOICE_LLM_MODEL`, `VOICE_LLM_URL` and `VOICE_LLM_KEY`. If you expose
 the server past localhost, put a bearer-auth proxy in front of it.
+
+### Background jobs
+
+`run_agent`, session follow-ups and scheduled research briefs share one OpenCode
+worker. Each new turn reads `agent/.env.local`. The reference deployment uses
+the following settings with a private, owner-readable key file outside the repo.
+
+```dotenv
+OPENCODE_MODEL=openai/gpt-6.3-astra
+OPENCODE_VARIANT=medium
+OPENCODE_OPENAI_KEY_FILE=~/.secrets/openai-key
+```
+
+OpenCode reads the [key file](https://opencode.ai/docs/config/#files) at launch.
+This sends the task, relevant session context and tool results to OpenAI.
+Resuming an old session can include its earlier local history. The chat proxy
+keeps its existing credentials. For local jobs, register the served model in
+OpenCode and use its provider/model ID, clearing both optional settings above.
+An absolute path under the provider `mlx-local` starts with `mlx-local//`.
 </details>
 
 ## Configuration
