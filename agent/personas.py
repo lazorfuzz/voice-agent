@@ -115,10 +115,8 @@ def _fragments() -> dict:
             "all. Keep spoken summaries short. "
         ),
         "ring": (
-            "You can check the security cameras: check_camera to capture a fresh snapshot and describe "
-            "what it sees, camera_recent_activity for recent motion, and watch_camera_live to watch "
-            "live video and speak short Mage-VL updates as the scene changes. Use stop_camera_watch "
-            "to end a live watch early. "
+            "Use check_camera for a single security camera snapshot and camera_recent_activity "
+            "for recorded events. You cannot monitor or narrate a continuous video feed. "
         ),
         "tesla": (
             f"You can control the car ({config.car_name()}): tesla_status (battery, range, charging, "
@@ -188,16 +186,6 @@ def _tools_text(enabled) -> str:
     for name in ("tv", "nest", "roomba", "wiz", "ring", "tesla", "petlibro", "doordash"):
         if name in enabled and name in frags:
             parts.append(frags[name])
-    if "sing" in enabled:
-        parts.append(
-            "\n\nSINGING: you can actually sing — the sing_song tool performs an original "
-            "song in YOUR voice through the speakers, with lyrics YOU write. When the user "
-            "asks you to sing (anything: a song, a serenade, a song about something), write "
-            "40-55 simple singable words of lyrics yourself and EMIT THE sing_song TOOL CALL "
-            "IMMEDIATELY — never announce that you're preparing or about to sing without the "
-            "call (saying it does nothing; only the tool sings), never claim you can't sing, "
-            "and never speak lyrics as a substitute for calling the tool. The tool result "
-            "tells you what to say afterward.")
     if enabled & config.DEVICE_INTEGRATIONS:
         parts.append(_DEVICES_ACT_BLOCK)
     if "opencode" in enabled:

@@ -134,34 +134,6 @@ export function useRoom() {
   }, [])
 
   /* ---------- transcripts ---------- */
-  // Gemma Ears defers the transcript: bubbles buffer here during the call and flush
-  // into the chat when the user hits End (ChatGPT-voice style).
-  const deferredBufRef = useRef([])
-  const onGemmaTranscription = useCallback(async (reader, info) => {
-    try {
-      const attrs = reader.info?.attributes || {}
-      const segId = attrs['lk.segment_id'] || reader.info?.id || Math.random().toString(36).slice(2)
-      const identity = typeof info === 'string' ? info : (info?.identity || '')
-      // gemma-ears can't impersonate the sender, so it tags bubbles with kronik.role
-      const role = attrs['kronik.role']
-      const isAgent = role
-        ? role === 'agent'
-        : !!(identity && localIdentityRef.current && identity !== localIdentityRef.current)
-      const buf = deferredBufRef.current
-      const msg = { id: segId, isAgent, text: '', final: false }
-      if (!buf.some(m => m.id === segId)) buf.push(msg)
-      let text = ''
-      for await (const chunk of reader) {
-        text += chunk
-        msg.text = text
-      }
-      msg.text = text
-      msg.final = true
-    } catch (e) { console.warn('transcription error', e) }
-  }, [])
-
-  // LiveKit Agents publishes normal voice transcripts through this event as well as
-  // lk.transcription text streams. Only Gemma needs the stream's custom role attributes.
   const onTranscription = useCallback((segments, participant) => {
     const identity = participant?.identity || ''
     const isAgent = !!(identity && localIdentityRef.current && identity !== localIdentityRef.current)
@@ -196,13 +168,6 @@ export function useRoom() {
     }
     audioElements.current.clear()
     if (roomRef.current) { try { roomRef.current.disconnect() } catch (e) {} roomRef.current = null }
-    if (deferredBufRef.current.length) {
-      const transcript = deferredBufRef.current
-        .filter(m => m.text.trim())
-        .map(m => ({ ...m, final: true }))
-      deferredBufRef.current = []
-      setMessages(prev => [...prev, ...transcript])
-    }
     setStatus({ state: '', text: 'Disconnected' })
   }, [releaseWakeLock])
 
@@ -229,8 +194,7 @@ export function useRoom() {
       localIdentityRef.current = identity
       // ?room= URL override kept as a hidden dev hook (e.g. ?room=moshi to talk to an
       // experimental agent in another room); default is the normal Kronik room.
-      const roomName = new URLSearchParams(location.search).get('room') ||
-        (personaRef.current === '__gemma__' ? 'gemma' : 'voice')
+      const roomName = new URLSearchParams(location.search).get('room') || 'voice'
       const [{ Room, RoomEvent, Track }, res] = await Promise.all([
         import('livekit-client'),
         fetch(
@@ -254,18 +218,12 @@ export function useRoom() {
       const syncAgent = () => {
         if (roomRef.current !== room) return
         const agent = [...room.remoteParticipants.values()].find(p => p.isAgent)
-        // Older participants (including Gemma) don't publish agent state.
-        setAgentState(agent?.attributes['lk.agent.state'] ||
-          (agent || personaRef.current === '__gemma__' ? 'listening' : 'initializing'))
+        setAgentState(agent?.attributes['lk.agent.state'] || (agent ? 'listening' : 'initializing'))
       }
       room.on(RoomEvent.ParticipantAttributesChanged, syncAgent)
       room.on(RoomEvent.ParticipantConnected, syncAgent)
       room.on(RoomEvent.ParticipantDisconnected, syncAgent)
-      if (personaRef.current === '__gemma__') {
-        room.registerTextStreamHandler('lk.transcription', onGemmaTranscription)
-      } else {
-        room.on(RoomEvent.TranscriptionReceived, onTranscription)
-      }
+      room.on(RoomEvent.TranscriptionReceived, onTranscription)
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) {
           const el = track.attach()
@@ -316,7 +274,7 @@ export function useRoom() {
       teardown()
       setStatus({ state: 'error', text: 'Couldn’t connect to voice. Try again or send a message.' })
     }
-  }, [onGemmaTranscription, onTranscription, populateMics, teardown, acquireWakeLock])
+  }, [onTranscription, populateMics, teardown, acquireWakeLock])
 
   // Text chat over HTTP/SSE — no WebRTC/TURN, works standalone (no voice connection).
   const sendChatMessage = useCallback(async (text) => {
@@ -461,7 +419,7 @@ export function useRoom() {
       const list = d.personas || []
       setPersonaList(list)
       // if our selected persona was deleted elsewhere, fall back to the default
-      if (list.length && personaRef.current !== '__gemma__' && !list.some((p) => p.key === personaRef.current)) setPersona('kronik')
+      if (list.length && !list.some((p) => p.key === personaRef.current)) setPersona('kronik')
     } catch (e) { /* ignore */ }
   }, [])
 

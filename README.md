@@ -180,6 +180,17 @@ keeps its existing credentials. For local jobs, register the served model in
 OpenCode and use its provider/model ID, clearing both optional settings above.
 An absolute path under the provider `mlx-local` starts with `mlx-local//`.
 
+### Ring camera descriptions
+
+Set `RING_OPENAI_KEY_FILE` in `agent/.env.local` to a private OpenAI key file.
+To reuse the job key, put `RING_OPENAI_KEY_FILE="${OPENCODE_OPENAI_KEY_FILE}"`
+after the job settings. Leave it empty to disable image analysis.
+
+A camera check sends one JPEG to GPT-6.3 Astra with low reasoning and
+`store=false`. During an active voice call, motion and doorbell alerts also
+send a still for a short description. Kronik keeps these snapshots in memory.
+The web video viewer and event history work independently of image analysis.
+
 ### Overnight planning
 
 The nightly planner defaults to `LLM_MODEL`. The reference deployment uses
@@ -288,21 +299,10 @@ docker compose down                  # stop the whole stack
 
 ## Advanced and experimental
 
-These features are developed on the native macOS path; some (Gemma Ears) depend on MLX and are
-Apple-Silicon-only.
-
 - **SoulX-Duplug turn detector** (`TURN_DETECTOR=soulx`). A trained full-duplex end-of-turn
   model. It cuts response latency against plain VAD endpointing and removes mid-sentence
   clipping. It needs a server on `:8765`. If a `~/soulx-poc` checkout exists, `run_all.sh`
   starts the server. If not, leave `TURN_DETECTOR` blank.
-- **Gemma Ears** (`experimental/`). An audio-native mode. A multimodal LLM (gemma-4-12b
-  through mlx-vlm) hears your raw audio directly, with no STT stage. It appears as an
-  "Experimental" persona in the UI when its server and agent run. See
-  [`experimental/README.md`](experimental/README.md).
-- **Live camera commentary** (`experimental/`, mage-ring). The assistant narrates your Ring
-  camera feed in real time with a local vision model. The `watch_camera_live` tool appears
-  only when the `ring` integration is enabled. See
-  [`experimental/MAGE_RING.md`](experimental/MAGE_RING.md).
 - **Latency tuning notes.** `docs/` and the comments in `agent/agent.py` describe the
   measured pipeline (EOU wait, GPU keep-warm pings, streaming TTS).
 

@@ -23,6 +23,21 @@ class ActivityTests(unittest.TestCase):
         self.enterContext(patch.object(agent_tools, "WS", str(root / "work")))
         self.launch = self.enterContext(patch.object(agent_tools, "_launch"))
 
+    def test_invalid_light_args_cannot_replace_or_partially_edit_a_routine(self):
+        with patch.object(automations, "_allowed_tools", return_value={"control_lights": None}):
+            def create(args):
+                return automations.create_from_tool(
+                    "Lights", "device", "0 19 * * *", tool="control_lights", args_json=args)
+
+            create('{"action":"on"}')
+            saved = automations.list_all()
+            self.assertEqual(saved[0]["spec"]["args"], {"action": "on"})
+            self.assertIn("action", create('{"which":"bedside"}'))
+            self.assertIn("JSON object", create('[]'))
+            self.assertIn("action", automations.modify_from_tool(
+                "Lights", enabled=False, args_json='{"brightness":20}'))
+            self.assertEqual(automations.list_all(), saved)
+
     def test_history_preserves_undelivered_entries_on_repeated_reads(self):
         activity._PATH.write_text(json.dumps([{"source":"brief", "ts":2, "text":"[Morning] Sunny"}]))
         with patch.object(activity, "_LIMIT", 2):

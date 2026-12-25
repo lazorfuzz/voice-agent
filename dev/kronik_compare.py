@@ -56,12 +56,8 @@ def voice_setup():
     from livekit.agents import llm
 
     enabled = set(config.enabled_tool_names()) - {"ignore_input"}
-    caps = set(config.enabled_integrations())
-    if agent.sing_tools.available():
-        caps.add("sing")
-        enabled.add("sing_song")
     persona = personas.resolve(None)
-    system = personas.build_voice_instructions(persona, caps)
+    system = personas.build_voice_instructions(persona, config.enabled_integrations())
     assistant = agent.Assistant(instructions=system)
     tools = llm.ToolContext([t for t in assistant.tools if t.info.name in enabled])
     schemas = tools.parse_function_tools("openai", strict=False)

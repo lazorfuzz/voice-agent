@@ -17,7 +17,6 @@ Runs on :8791 (its own async process; token_server is sync http.server and can't
 """
 import asyncio
 import logging
-import os
 import uuid
 
 from aiohttp import web, WSMsgType
@@ -46,7 +45,7 @@ async def _ice(request: web.Request) -> web.Response:
         ring = await ring_tools._session()
         servers = ring.get_ice_servers()
     except AuthenticationError:
-        return web.json_response({"error": "Ring needs to be linked again on your Mac."},
+        return web.json_response({"error": ring_tools.RELINK},
                                  status=503, headers={"Access-Control-Allow-Origin": "*"})
     except Exception:
         servers = ["stun:stun.l.google.com:19302"]
@@ -59,13 +58,17 @@ async def _ws(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(heartbeat=25)
     await ws.prepare(request)
 
-    cam = await ring_tools.resolve(request.query.get("camera", ""))
+    try:
+        cam = await ring_tools.resolve(request.query.get("camera", ""))
+    except AuthenticationError:
+        await ws.send_json({"type": "error", "message": ring_tools.RELINK})
+        await ws.close()
+        return ws
     if cam is None:
         await ws.send_json({"type": "error", "message": "camera not found"})
         await ws.close()
         return ws
 
-    loop = asyncio.get_running_loop()
     outbox: asyncio.Queue = asyncio.Queue()
     session_id = uuid.uuid4().hex
     started = False

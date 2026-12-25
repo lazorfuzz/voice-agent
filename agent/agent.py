@@ -1,7 +1,6 @@
 import os
 import re
 import time
-import random
 import asyncio
 import logging
 import contextlib
@@ -36,9 +35,7 @@ import roomba_tools
 import wiz_tools
 import ring_tools
 import ring_events
-import mage_ring_client
 import tesla_tools
-import sing_tools
 import petlibro_tools
 import doordash_tools
 import light_fx
@@ -301,24 +298,6 @@ def setup(proc: JobProcess):
         pass
 
 
-# Persona instructions + greetings moved to personas.py (selectable Kronik/Consuela).
-
-
-def _fmt_age(seconds: float) -> str:
-    """Human/agent-friendly 'last active' age, so Kronik can reason about staleness."""
-    s = int(max(0, seconds))
-    if s < 60:
-        return "just now"
-    m = s // 60
-    if m < 60:
-        return f"{m}m ago"
-    h, rm = divmod(m, 60)
-    if h < 24:
-        return f"{h}h {rm}m ago" if rm else f"{h}h ago"
-    d = h // 24
-    return f"{d}d ago"
-
-
 # Max consecutive holds before we force an answer, so the agent can never sit in
 # dead air if the LLM keeps deciding to wait.
 _MAX_HOLDS = 3
@@ -453,23 +432,6 @@ def _seed_examples(ambient: bool = False):
     seed.items.append(FunctionCallOutput(
         call_id="seed_act_1", name="control_lights",
         output="Set living room 1 to 40 percent.", is_error=False))
-    # Anchor "sing request -> sing_song tool call with SELF-WRITTEN lyrics" for the same
-    # knife-edge reason: without it the model sometimes SPEAKS the lyrics as its reply
-    # ("Here's a quick one for you: ..." — heard live 2026-08-06) and no song plays.
-    # Same rule as above: end at the tool OUTPUT, no trailing spoken confirmation.
-    if sing_tools.available():
-        seed.add_message(role="user", content=["Can you sing something for me?"])
-        seed.items.append(FunctionCall(
-            call_id="seed_sing_1", name="sing_song",
-            arguments='{"lyrics": "Sunlight through the window, coffee in my hand, '
-                      'lazy morning music only we can understand, nowhere we should '
-                      'hurry, nothing left to do, just a little melody from me to you"}'))
-        seed.items.append(FunctionCallOutput(
-            call_id="seed_sing_1", name="sing_song",
-            # A pending task in this example leaked into unrelated device replies.
-            # Only the real sing_song tool may announce an upcoming song.
-            output="Song playback finished.",
-            is_error=False))
     if ambient:
         # ONE overheard-chatter -> ignore_input example. Counterintuitively, MORE ignore
         # examples (had 3) over-bias the 4-bit model toward silence and it starts
@@ -500,11 +462,7 @@ class Assistant(Agent):
         self._ambient = ambient                         # only respond when addressed by name
         self._wake_words = wake_words or []
         self._greetings = [_norm_text(g) for g in (greetings or [])]  # recital guard
-        self._persona_voice = "jean"          # set at session setup (persona's TTS voice)
-        self._tts_model = None                # shared pocket-tts model (for sing reference)
-        self._room = None                     # rtc room, set at session setup
         self._ambient_active_until = 0.0                # follow-up window deadline (monotonic)
-        self._mage_ring = mage_ring_client.MageRingWatcher()
         # seed size (system msg is added separately at request time) -> the static prefix
         # to always keep when truncating a long ambient session's history.
         self._seed_count = len(self.chat_ctx.items)
@@ -917,15 +875,7 @@ class Assistant(Agent):
         """List the user's recent saved agent sessions with their status and how long ago each was
         last active. Use when the user asks about recent sessions, which agents are running, or
         which are old/stale (so you can decide what to delete)."""
-        rows = agent_tools.list_recent()   # fast WAL read; caller needs the data
-        if not rows:
-            return "No agent sessions yet."
-        now = time.time()
-        parts = [
-            f"{r['name']} — {r['status']}, last active {_fmt_age(now - (r.get('updated_at') or now))}"
-            for r in rows
-        ]
-        return "Recent sessions: " + "; ".join(parts)
+        return agent_tools.list_sessions()
 
     @function_tool
     async def get_session_status(self, ctx: RunContext, name: str) -> str:
@@ -935,14 +885,7 @@ class Assistant(Agent):
         Args:
             name: the saved session name to look up.
         """
-        s = agent_tools.get_state(name)   # fast WAL read; caller needs the data
-        if not s:
-            return f"No session called {name}."
-        age = _fmt_age(time.time() - (s.get("updated_at") or time.time()))
-        if s["status"] == "running":
-            return f"{name} is still working on it (last active {age})."
-        out = (s.get("last_output") or "").strip()
-        return f"{name} is {s['status']}, last active {age}. Result: {out[-3000:]}"
+        return agent_tools.session_status(name)
 
     @function_tool
     async def message_session(self, ctx: RunContext, name: str, message: str) -> str:
@@ -960,17 +903,7 @@ class Assistant(Agent):
     async def list_automations(self, ctx: RunContext) -> str:
         """List the user's scheduled automations (daily routines and briefs) with their times.
         Use when the user asks what automations/routines/schedules exist."""
-        items = automations.list_all()
-        if not items:
-            return "No automations set up."
-        return "Automations: " + "; ".join(
-            f"{a['name']} ({a['kind']}, {automations.describe_schedule(a)}"
-            + ("" if a.get("enabled") else ", PAUSED")
-            + (", by me overnight" if a.get("created_by") == "dream" else "")
-            + (f", does: {a['spec'].get('task', '')[:80]}" if a["kind"] == "brief" else
-               f", says: {a['spec'].get('text', '')[:80]}" if a["kind"] == "reminder" else
-               f", does: {a['spec'].get('tool')} {a['spec'].get('args')}") + ")"
-            for a in items)
+        return automations.list_summary()
 
     @function_tool
     async def modify_automation(self, ctx: RunContext, name: str,
@@ -993,17 +926,10 @@ class Assistant(Agent):
             text: new message to send (reminder automations only).
             new_name: rename the automation.
         """
-        import json as _json
-        args = None
-        if args_json is not None:
-            try:
-                args = _json.loads(args_json)
-            except Exception:
-                return "(internal: args_json is not valid JSON)"
-        if task is not None and not task.rstrip().endswith("sentences."):
-            task = task.strip() + " Reply in 3-5 short spoken sentences."
         return await asyncio.to_thread(
-            automations.update, name, enabled, cron, task, args, new_name, text)
+            automations.modify_from_tool, name, enabled=enabled, cron=cron, task=task,
+            args_json=args_json, new_name=new_name, text=text,
+        )
 
     @function_tool
     async def create_automation(self, ctx: RunContext, name: str, kind: str, cron: str,
@@ -1028,25 +954,10 @@ class Assistant(Agent):
             text: the message to send (kind 'reminder' only).
             once: true if it should happen one time only.
         """
-        import json as _json
-        if kind == "device":
-            if tool not in automations._allowed_tools():
-                return f"(internal: tool '{tool}' not available for automations)"
-            try:
-                spec = {"tool": tool, "args": _json.loads(args_json or "{}")}
-            except Exception:
-                return "(internal: args_json is not valid JSON)"
-        elif kind == "brief":
-            spec = {"task": (task or "").strip() + " Reply in 3-5 short spoken sentences."}
-        elif kind == "reminder":
-            body = (text or task or "").strip()
-            if not body:
-                return "(internal: a reminder needs `text` — what the message should say)"
-            spec = {"text": body}
-        else:
-            return "(internal: kind must be 'reminder', 'device' or 'brief')"
-        return await asyncio.to_thread(automations.add, name, kind, cron, spec, "user",
-                                       True, bool(once))
+        return await asyncio.to_thread(
+            automations.create_from_tool, name, kind, cron, tool=tool, args_json=args_json,
+            task=task, text=text, once=once,
+        )
 
     @function_tool
     async def delete_automation(self, ctx: RunContext, name: str) -> str:
@@ -1144,159 +1055,6 @@ class Assistant(Agent):
         """
         async with _lead(ctx, "One sec, setting the thermostat."):
             return await asyncio.to_thread(nest_tools.set_temperature, temperature, target)
-
-    @function_tool
-    async def sing_song(self, ctx: RunContext, lyrics: str, mood: str | None = None) -> str:
-        """Perform an ORIGINAL song with lyrics YOU wrote, sung in your own voice. Use when
-        the user asks you to make up a song, sing about something/someone specific, or
-        improvise. WRITE the lyrics yourself first (40-55 simple singable words, plain
-        language, no markdown) and pass them — then the singing plays automatically after
-        about a minute of preparation. Each song gets its own melody.
-
-        Args:
-            lyrics: the full lyric text to sing (40-55 words, plain prose, no line numbers).
-            mood: optional melody feel (upbeat, ballad, folk, pop, silly, lullaby) OR a
-                named tune the user asks for (e.g. "viva la vida"); omit to let the
-                system pick.
-        """
-        session = ctx.session
-        voice = self._persona_voice
-        tts_model = self._tts_model
-
-        def _synth_ref(text, out_path):
-            import numpy as _np
-            import soundfile as _sf
-            state = tts_model.get_state_for_audio_prompt(voice)
-            audio = _np.concatenate([_np.asarray(a).reshape(-1)
-                                     for a in tts_model.generate_audio_stream(state, text)])
-            _sf.write(out_path, audio, 24000)
-
-        async def _perform():
-            log = logging.getLogger("kronik.sing")
-            try:
-                out_dir, proc = await asyncio.to_thread(
-                    sing_tools.start_streaming_render, voice, lyrics, _synth_ref, mood)
-            except Exception:
-                log.exception("sing render failed to start")
-                try:
-                    session.say("Ah, my songwriting fell apart — sorry, Mister.",
-                                add_to_chat_ctx=False)
-                except Exception:
-                    pass
-                return
-            if proc is None:                       # full cache hit
-                await self._play_wav(session, os.path.join(out_dir, "generated.wav"),
-                                     f"original:{lyrics[:30]}")
-                return
-            # stream: play each segment as it lands while later ones render
-            await self._play_segments(session, out_dir, proc, f"original:{lyrics[:30]}")
-
-        t = asyncio.create_task(_perform())
-        _BG_TASKS.add(t)
-        t.add_done_callback(_BG_TASKS.discard)
-        return ("You are now writing the song and warming up your voice. Tell the user "
-                "you're writing a song for them (in your own style, e.g. 'give me a moment, "
-                "I'm writing your song') — it starts playing automatically in about half a "
-                "minute. Do NOT speak the lyrics.")
-
-    async def _play_segments(self, session, out_dir, proc, label):
-        """Stream segment_NN.wav files into the room as the renderer produces them."""
-        log = logging.getLogger("kronik.sing")
-        try:
-            from livekit import rtc
-            import soundfile as sf
-            idx = 0
-            source = track = pub = None
-            fb = frame = None
-            said = False
-            while True:
-                seg = os.path.join(out_dir, f"segment_{idx:02d}.wav")
-                if os.path.isfile(seg):
-                    data, sr = await asyncio.to_thread(sf.read, seg)
-                    if data.ndim > 1:
-                        data = data.mean(axis=1)
-                    # attenuate only clipping-hot segments; never boost — per-segment
-                    # boosting would make loudness jump between segments of one song
-                    peak = float(np.abs(data).max()) or 1.0
-                    if peak > 0.85:
-                        data = data * (0.85 / peak)
-                    if source is None:
-                        await session.say("Okay, here goes.", add_to_chat_ctx=False)
-                        said = True
-                        source = rtc.AudioSource(sr, 1)
-                        track = rtc.LocalAudioTrack.create_audio_track("singing", source)
-                        pub = await self._room.local_participant.publish_track(
-                            track, rtc.TrackPublishOptions(
-                                source=rtc.TrackSource.SOURCE_MICROPHONE))
-                        n = sr // 100
-                        frame = rtc.AudioFrame.create(sr, 1, n)
-                        fb = np.frombuffer(frame.data, dtype=np.int16)
-                        log.info("performing %s (streaming segments)", label)
-                    n = sr // 100
-                    pcm = (np.clip(data, -1, 1) * 32767).astype(np.int16)
-                    for i in range(0, len(pcm), n):
-                        c = pcm[i:i + n]
-                        if len(c) < n:
-                            c = np.pad(c, (0, n - len(c)))
-                        fb[:] = c
-                        await source.capture_frame(frame)
-                    idx += 1
-                    continue
-                if os.path.isfile(os.path.join(out_dir, "ALL_DONE")):
-                    break                           # seg was checked above: nothing left
-                if proc.poll() is not None and proc.returncode != 0:
-                    raise RuntimeError("renderer died")
-                await asyncio.sleep(0.5)
-            if source is not None:
-                await source.wait_for_playout()
-                await self._room.local_participant.unpublish_track(pub.sid)
-                log.info("performance done (%d segments)", idx)
-            elif not said:
-                raise RuntimeError("no segments produced")
-        except Exception:
-            log.exception("streaming sing failed")
-            try:
-                session.say("Ah, the song fell apart mid-verse — sorry.",
-                            add_to_chat_ctx=False)
-            except Exception:
-                pass
-            try:
-                proc.kill()
-            except Exception:
-                pass
-
-    async def _play_wav(self, session, path, label):
-        """Publish a dedicated track and stream a wav into the room (normalized)."""
-        try:
-            from livekit import rtc
-            import soundfile as sf
-            data, sr = await asyncio.to_thread(sf.read, path)
-            if data.ndim > 1:
-                data = data.mean(axis=1)
-            peak = float(np.abs(data).max()) or 1.0
-            data = data * (0.85 / peak)
-            await session.say("Okay, here goes.", add_to_chat_ctx=False)
-            source = rtc.AudioSource(sr, 1)
-            track = rtc.LocalAudioTrack.create_audio_track("singing", source)
-            pub = await self._room.local_participant.publish_track(
-                track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
-            n = sr // 100
-            frame = rtc.AudioFrame.create(sr, 1, n)
-            fb = np.frombuffer(frame.data, dtype=np.int16)
-            pcm = (np.clip(data, -1, 1) * 32767).astype(np.int16)
-            logging.getLogger("kronik.sing").info(
-                "performing %s (%.0fs @ %dHz)", label, len(pcm) / sr, sr)
-            for i in range(0, len(pcm), n):
-                c = pcm[i:i + n]
-                if len(c) < n:
-                    c = np.pad(c, (0, n - len(c)))
-                fb[:] = c
-                await source.capture_frame(frame)
-            await source.wait_for_playout()
-            await self._room.local_participant.unpublish_track(pub.sid)
-            logging.getLogger("kronik.sing").info("performance done")
-        except Exception:
-            logging.getLogger("kronik.sing").exception("sing playback failed")
 
     @function_tool
     async def feed_cat(self, ctx: RunContext, portions: int | None = None) -> str:
@@ -1590,10 +1348,7 @@ class Assistant(Agent):
         """
         _cam = f"the {camera} camera" if camera else "the camera"
         async with _lead(ctx, f"Let me pull up {_cam}."):
-            desc, cam = await ring_tools.look(camera or "")
-        if not desc:
-            return f"I couldn't get an image from the {camera or 'camera'} just now."
-        return f"The {cam} camera shows: {desc}"
+            return await ring_tools.check_camera(camera or "")
 
     @function_tool
     async def camera_recent_activity(self, ctx: RunContext, camera: str | None = None,
@@ -1606,44 +1361,7 @@ class Assistant(Agent):
             hours: optionally only report events within the last N hours.
         """
         async with _lead(ctx, "One sec, checking recent activity."):
-            evs, cam = await ring_tools.recent_events(camera or "", limit=10)
-        if not evs:
-            return f"No recent activity on the {cam or camera or 'camera'}."
-        now = time.time()
-        cutoff = now - hours * 3600 if hours else 0
-        lines = []
-        for e in evs:
-            t = e.get("time")
-            if t is None or (cutoff and t < cutoff):
-                continue
-            lines.append(f"{e.get('kind', 'event')} {_fmt_age(now - t)}")
-        if not lines:
-            span = f"the last {hours} hour(s)" if hours else "recently"
-            return f"No activity on the {cam} camera in {span}."
-        return f"{cam} camera activity: " + "; ".join(lines) + "."
-
-    @function_tool
-    async def watch_camera_live(self, ctx: RunContext, camera: str | None = None,
-                                minutes: float | None = None) -> str:
-        """Start live Ring video commentary. Call this whenever the user asks to watch, monitor,
-        or narrate a camera. It runs in the background until its duration ends or
-        stop_camera_watch is called.
-
-        Args:
-            camera: which camera by name (e.g. "bedroom"). Empty = bedroom.
-            minutes: how long to watch, from 0.5 to 10 minutes. Default = 1 minute.
-        """
-        _, message = await self._mage_ring.start(
-            ctx.session, camera or "bedroom", minutes if minutes is not None else 1.0,
-        )
-        return message
-
-    @function_tool
-    async def stop_camera_watch(self, ctx: RunContext) -> str:
-        """Stop the active Mage-VL live camera commentary."""
-        if await self._mage_ring.stop():
-            return "Stopped the live camera commentary."
-        return "No live camera commentary is running."
+            return await ring_tools.camera_recent_activity(camera or "", hours)
 
     @function_tool
     async def set_thermostat_mode(self, ctx: RunContext, mode: str) -> str:
@@ -1744,7 +1462,7 @@ async def entry(ctx: agents.JobContext):
     await ctx.connect()
     # moshi* rooms belong to the experimental full-duplex Moshi POC agent (~/moshi-poc);
     # this worker auto-dispatches to EVERY room, so bail out to avoid two agents answering.
-    if (ctx.room.name or "").startswith(("moshi", "gemma", "voicechat")):
+    if (ctx.room.name or "").startswith(("moshi", "voicechat")):
         ctx.shutdown(reason="experimental room — handled by its own agent")
         return
     # Cold-start guard: the mlx LLM server (:8081) ramps its Metal context DOWN between calls,
@@ -1884,27 +1602,16 @@ async def entry(ctx: agents.JobContext):
 
     # single Assistant instance so the prompt-based EOT hold state (timer/counter) is
     # shared across turns and reachable from the agent_state hook below.
-    _caps = set(config.enabled_integrations())
-    if sing_tools.available():
-        _caps.add("sing")
-    instructions = personas.build_voice_instructions(persona, _caps, ambient=ambient)
+    instructions = personas.build_voice_instructions(
+        persona, config.enabled_integrations(), ambient=ambient)
     assistant = Assistant(instructions=instructions,
                           ambient=ambient, wake_words=persona["wake_words"],
                           greetings=personas.all_greetings(persona))
-    assistant._persona_voice = persona["voice"]
-    assistant._tts_model = ctx.proc.userdata.get("tts_model")
-    assistant._room = ctx.room
-
-    async def _teardown_mage_ring():
-        await assistant._mage_ring.stop()
-    ctx.add_shutdown_callback(_teardown_mage_ring)
 
     # Gate tools by the enabled integrations. LiveKit auto-discovers EVERY @function_tool method,
     # so narrow them here to the always-on session/turn-taking tools + the enabled integrations'
     # tools (out of the box that's only the OpenCode session tools).
     _enabled_tools = config.enabled_tool_names()
-    if sing_tools.available():
-        _enabled_tools |= {"sing_song"}       # needs the local SoulX-Singer checkout
     await assistant.update_tools([t for t in assistant.tools if t.info.name in _enabled_tools])
 
     # ---- silent-bot forensics: VAD-level user state to latency.log. If the bot "stops
@@ -2025,43 +1732,8 @@ async def entry(ctx: agents.JobContext):
     if not ambient and not is_watch:
         await session.say(personas.pick_greeting(persona))
 
-    # Real-time Ring motion/ding -> fresh snapshot + Gemma description -> announce, but ONLY while
-    # this session is live (the handler is registered here and torn down on shutdown, so it's
-    # silent when no one's connected). ring_events is a general hook system — register more handlers
-    # (phone push, logging, automations) later without touching the agent. Each handler receives the
-    # raw snapshot bytes AND the description.
     if config.is_enabled("ring") and os.environ.get("RING_TOKEN_JSON"):
-        async def _announce_motion(event):
-            # Mage is already consuming and describing the live stream. Suppress
-            # the separate snapshot-based motion alert so the user does not hear
-            # a delayed/duplicate "Heads up" and mistake it for Mage commentary.
-            if assistant._mage_ring.running:
-                return
-            # A motion heads-up only needs the gist — are there people/animals? — so use a short,
-            # cheap describe (~1s), NOT the full detailed one the `look` tool uses (~8s).
-            desc = await event.describe(
-                "Look at this security camera image and, in one or two short sentences, say "
-                "whether any people or animals are present and what they're doing. If none are "
-                "present, just say the area looks empty and quiet and briefly note the setting.",
-                max_tokens=128,
-            )
-            if not desc:                    # no fresh snapshot (debounced/failed) -> don't spam
-                return
-            where = (f"motion at the {event.camera} camera" if event.kind == "motion"
-                     else f"someone at the {event.camera} doorbell")
-            try:
-                # The gist is already brief and spoken-ready — announce it directly, no LLM summary.
-                await session.say(f"Heads up — {where}. {desc}")
-            except Exception:
-                pass
-        ring_events.register(_announce_motion)
-        asyncio.create_task(ring_events.start())     # non-blocking (firebase register ~seconds)
-
-        async def _teardown_ring_events():
-            ring_events.unregister(_announce_motion)
-            if ring_events.handler_count() == 0:
-                await ring_events.stop()
-        ctx.add_shutdown_callback(_teardown_ring_events)
+        ring_events.attach(session, ctx.add_shutdown_callback)
 
     # ---- Session-completion notification: poll the DB for finished sessions that haven't
     # been announced yet (announced_at IS NULL) and whose completion happened AFTER this

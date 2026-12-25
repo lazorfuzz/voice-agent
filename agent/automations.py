@@ -21,6 +21,7 @@ import re
 import uuid
 
 import activity
+from tool_schemas import missing_required
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -131,7 +132,7 @@ def _allowed_tools():
         import wiz_tools
         # Scheduled runs retry unreachable bulbs: nobody is waiting on the reply, and a
         # silent miss is only noticed hours later (a midnight "lights off" left one bulb on
-        # all night). Interactive voice/chat calls keep retries=0 so they stay fast.
+        # all night). Interactive requests use the shorter default retry policy.
         tools["control_lights"] = lambda a: wiz_tools.control(
             a.get("action"), a.get("brightness"), a.get("color"), a.get("which"),
             retries=AUTOMATION_LIGHT_RETRIES)
@@ -159,7 +160,7 @@ def _allowed_tools():
     tools["watch_tickets"] = lambda a: (subprocess.Popen(
         [sys.executable, os.path.join(_DIR, "rec_watch.py"),
          str(a.get("facility_id") or ""), str(a.get("date") or ""),
-str(a.get("start") or "00:00"), str(a.get("minutes") or 25),
+         str(a.get("start") or "00:00"), str(a.get("minutes") or 25),
           str(a.get("label") or "tickets"), str(a.get("tour_id") or "")],
         start_new_session=True) and
         f"watcher launched for {a.get('label')} ({a.get('date')})")
@@ -208,6 +209,79 @@ def list_all() -> list[dict]:
     return _read()
 
 
+def list_summary() -> str:
+    items = list_all()
+    if not items:
+        return "No automations set up."
+    summaries = []
+    for item in items:
+        kind, spec = item["kind"], item["spec"]
+        details = [kind, describe_schedule(item)]
+        if not item.get("enabled"):
+            details.append("PAUSED")
+        if item.get("created_by") == "dream":
+            details.append("set up overnight")
+        if kind == "brief":
+            details.append(f"does: {spec.get('task', '')[:80]}")
+        elif kind == "reminder":
+            details.append(f"says: {spec.get('text', '')[:80]}")
+        else:
+            details.append(f"does: {spec.get('tool')} {spec.get('args')}")
+        summaries.append(f"{item['name']} ({', '.join(details)})")
+    return "Automations: " + "; ".join(summaries)
+
+
+def _brief_task(task: str) -> str:
+    task = task.strip()
+    return task if task.endswith("sentences.") else task + " Reply in 3-5 short sentences."
+
+
+def create_from_tool(name, kind, cron, *, tool=None, args_json=None, task=None,
+                     text=None, once=False) -> str:
+    """Shared chat and voice entry point. Only allow scheduled device actions."""
+    if kind == "device":
+        if tool not in _allowed_tools():
+            return f"(internal: tool '{tool}' not available for automations)"
+        try:
+            spec = {"tool": tool, "args": json.loads(args_json or "{}")}
+        except (TypeError, ValueError):
+            return "(internal: args_json is not valid JSON)"
+    elif kind == "brief":
+        if not (task or "").strip():
+            return "(internal: a brief needs a research task)"
+        spec = {"task": _brief_task(task)}
+    elif kind == "reminder":
+        body = (text or task or "").strip()
+        if not body:
+            return "(internal: a reminder needs `text` — what the message should say)"
+        spec = {"text": body}
+    else:
+        return "(internal: kind must be 'reminder', 'device' or 'brief')"
+    return add(name, kind, cron, spec, once=bool(once))
+
+
+def modify_from_tool(name, *, enabled=None, cron=None, task=None, args_json=None,
+                     new_name=None, text=None) -> str:
+    try:
+        args = json.loads(args_json) if args_json is not None else None
+    except (TypeError, ValueError):
+        return "(internal: args_json is not valid JSON)"
+    if args_json is not None and not isinstance(args, dict):
+        return "(internal: args_json must be a JSON object)"
+    if task is not None:
+        task = _brief_task(task)
+    return update(name, enabled, cron, task, args, new_name, text)
+
+
+def _device_error(tool, args) -> str | None:
+    if not isinstance(args, dict):
+        return "(internal: args_json must be a JSON object)"
+    missing = missing_required(tool, args)
+    if missing:
+        return f"(internal: {tool} needs {', '.join(missing)} in args_json. Nothing was saved.)"
+    return None
+
+
 def add(name: str, kind: str, cron: str, spec: dict, created_by: str = "user",
         enabled: bool = True, once: bool = False) -> str:
     """Create (or replace, by name) an automation. Returns a status string.
@@ -215,6 +289,10 @@ def add(name: str, kind: str, cron: str, spec: dict, created_by: str = "user",
     `cron` is the only schedule: 5 fields 'min hour day-of-month month day-of-week'.
     """
     assert kind in ("device", "brief", "reminder")
+    if kind == "device":
+        error = _device_error(spec.get("tool"), spec.get("args", {}))
+        if error:
+            return error
     cron = (cron or "").strip()
     if len(cron.split()) != 5:
         return ("(internal: cron needs 5 fields — 'min hour day-of-month month day-of-week', "
@@ -261,6 +339,9 @@ def update(name: str, enabled=None, cron=None, task=None, args=None, new_name=No
             a["spec"]["task"] = task.strip()
             changes.append("updated what it covers")
         if args is not None and a["kind"] == "device":
+            error = _device_error(a["spec"]["tool"], args)
+            if error:
+                return error
             a["spec"]["args"] = args
             changes.append("updated what it does")
         if text is not None and a["kind"] == "reminder":

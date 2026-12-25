@@ -38,8 +38,7 @@ agent/models/
 # user-created personas (made from the web UI)
 agent/personas_user.json
 
-# Singing feature assets pulled from OSS for now (song library may be copyrighted; melody
-# templates need review). TODO: template/clear these and add back — see follow-up note.
+# Keep legacy media and local caches out of source control.
 songs/
 melodies/
 .sing_cache/

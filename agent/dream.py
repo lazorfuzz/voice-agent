@@ -15,15 +15,14 @@ import re
 import sys
 import time
 import urllib.request
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
 
 import activity
+import openai_responses
 import automations
-import config
 import convo_log
 
 MAX_NEW_PER_NIGHT = 2      # conservative: at most 2 new automations per dream
@@ -62,39 +61,14 @@ For kind "reminder" the spec is {{"text": "<the message to send>"}}.
 An empty proposals list is a perfectly good answer."""
 
 
-def _openai_plan(prompt: str, model: str) -> str:
-    # The chat endpoint and bearer token belong to the local MLX proxy.
-    # Only this request should use the cloud credential.
-    key_path = Path(os.environ["DREAM_OPENAI_KEY_FILE"]).expanduser()
-    key = key_path.read_text().strip()
-    if not key:
-        raise ValueError("Empty overnight planning key file")
-    body = {
-        "model": model,
-        "input": prompt,
-        "reasoning": {"effort": os.environ.get("DREAM_REASONING_EFFORT") or "medium"},
-        "text": {"format": {"type": "json_object"}},
-        "store": False,
-    }
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-    )
-    with urllib.request.urlopen(req, timeout=300) as response:
-        result = json.load(response)
-    if result.get("status") != "completed":
-        raise RuntimeError("Overnight planning response did not complete")
-    return "".join(
-        part["text"] for item in result["output"] if item["type"] == "message"
-        for part in item["content"] if part["type"] == "output_text"
-    )
-
-
 def _llm(prompt: str) -> str:
     model = os.environ.get("DREAM_OPENAI_MODEL", "").strip()
     if model:
-        return _openai_plan(prompt, model)
+        return openai_responses.request_text(
+            key_file=os.environ["DREAM_OPENAI_KEY_FILE"], model=model, content=prompt,
+            effort=os.environ.get("DREAM_REASONING_EFFORT") or "medium",
+            timeout=300, json_mode=True,
+        )
     body = {
         "model": os.environ["LLM_MODEL"],
         "messages": [{"role": "user", "content": prompt}],

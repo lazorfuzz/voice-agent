@@ -54,9 +54,6 @@ export default function Preferences({ r, who, close }) {
                   {customs.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
                 </optgroup>
               )}
-              <optgroup label="Experimental">
-                <option value="__gemma__">Gemma Ears (audio-native)</option>
-              </optgroup>
             </select>
             {cur && !cur.builtin && !r.connected && (
               <div className="btnRow">

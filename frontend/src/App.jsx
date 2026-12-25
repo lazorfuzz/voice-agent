@@ -79,7 +79,7 @@ export default function App() {
   const [typing, setTyping] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState('')
-  const who = r.persona === '__gemma__' ? 'Gemma Ears' : r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
+  const who = r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
   const commands = commandList(r.cmdPills)
   const chat = r.messages.length > 0
   const compact = chat && r.connected && !expanded

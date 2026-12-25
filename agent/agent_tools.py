@@ -5,6 +5,7 @@ import os, re, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session_db as db
+from tool_text import format_age
 
 # Repo root = the dir above agent/ — derived from THIS file, never from cwd or a hardcoded
 # ~/voice-agent, so the stack works from a clone in any directory.
@@ -268,3 +269,26 @@ def delete_session(name: str) -> str:
     existed = db.delete(name)
     return (f"Deleted session '{name}' and its files."
             if existed else f"I don't have a session called '{name}'.")
+
+
+def list_sessions() -> str:
+    rows = list_recent()
+    if not rows:
+        return "No agent sessions yet."
+    now = time.time()
+    return "Recent sessions: " + "; ".join(
+        f"{row['name']} — {row['status']}, last active {format_age(now - (row.get('updated_at') or now))}"
+        for row in rows
+    )
+
+
+def session_status(name: str) -> str:
+    session = get_state(name)
+    if not session:
+        return f"No session called {name}."
+    now = time.time()
+    age = format_age(now - (session.get("updated_at") or now))
+    if session["status"] == "running":
+        return f"{name} is still working on it (last active {age})."
+    output = (session.get("last_output") or "").strip()
+    return f"{name} is {session['status']}, last active {age}. Result: {output[-3000:]}"

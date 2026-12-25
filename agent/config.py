@@ -47,15 +47,13 @@ def pet_name() -> str:
 
 
 # ---- integration registry: name -> enable flag + the tool names it exposes ----
-# Most tool names also have chat_backend entries. The live Ring watcher is voice-only because it
-# sends asynchronous session.say() updates to an active audio session.
 INTEGRATIONS = {
     "opencode": {"flag": "OPENCODE_ENABLED", "tools": ["run_agent", "list_sessions", "get_session_status", "message_session", "delete_session"]},
     "tv":       {"flag": "TV_ENABLED",       "tools": ["control_tv", "play_on_tv"]},
     "nest":     {"flag": "NEST_ENABLED",     "tools": ["thermostat_status", "set_thermostat_temperature", "set_thermostat_mode"]},
     "roomba":   {"flag": "ROOMBA_ENABLED",   "tools": ["roomba_status", "control_roomba"]},
     "wiz":      {"flag": "WIZ_ENABLED",      "tools": ["lights_status", "control_lights"]},
-    "ring":     {"flag": "RING_ENABLED",     "tools": ["check_camera", "camera_recent_activity", "watch_camera_live", "stop_camera_watch"]},
+    "ring":     {"flag": "RING_ENABLED",     "tools": ["check_camera", "camera_recent_activity"]},
     "tesla":    {"flag": "TESLA_ENABLED",    "tools": ["tesla_status", "tesla_climate", "tesla_lock", "tesla_charging", "tesla_find", "tesla_locate"]},
     "petlibro": {"flag": "PETLIBRO_ENABLED", "tools": ["cat_feeder_status", "feed_cat"]},
     "doordash": {"flag": "DOORDASH_ENABLED", "tools": [
