@@ -52,6 +52,9 @@ def _discover_info():
     """One-time mDNS discovery to learn the TV's host/uuid; cache it to disk."""
     import pychromecast
     host = env_store.get("TV_HOST")
+    if not host and env_store.get("TV_LINK_ID"):
+        # Only legacy installs without an explicit pairing may auto-select a TV.
+        raise RuntimeError("TV disconnected in Settings")
     ccs, browser = pychromecast.get_chromecasts(timeout=12, known_hosts=[host] if host else None)
     try:
         if not ccs:
@@ -192,7 +195,10 @@ def _remote_host() -> str:
 
 
 def _adb_addr() -> str:
-    return f"{_remote_host()}:5555"
+    host = _remote_host()
+    if not host:
+        raise RuntimeError("No TV connected")
+    return f"{host}:5555"
 
 
 def _adb(*args, timeout=25):

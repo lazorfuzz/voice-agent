@@ -22,6 +22,7 @@ import integration_web as api
 import petlibro_tools as feeder
 import ring_account
 import ring_live
+import tv_tools
 import wiz_tools
 
 
@@ -100,6 +101,17 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env_store.get("TV_HOST"), "192.168.1.42")
         await self.post("tv/pin", 400, ticket=ticket, pin="12AB34")
         self.assertNotIn("12AB34", self.path.read_text())
+
+    async def test_disconnected_tv_does_not_fall_back_to_a_nearby_device(self):
+        await self.post("tv/disconnect")
+        cast = Mock()
+        with patch.dict(sys.modules, pychromecast=cast), patch.object(tv_tools, "_CAST", None), \
+                patch.object(tv_tools, "_CACHE", self.path.parent / "tv.json"), \
+                patch.object(tv_tools, "_log"), patch.object(tv_tools.subprocess, "run") as adb:
+            tv_tools.control("pause")
+            self.assertFalse(tv_tools.adb_available())
+        cast.get_chromecasts.assert_not_called()
+        adb.assert_not_called()
 
     async def test_only_selected_feeder_is_eligible_and_old_refresh_cannot_reconnect(self):
         devices = [{"name": "A", "deviceSn": "first"}, {"name": "B", "deviceSn": "second"}]

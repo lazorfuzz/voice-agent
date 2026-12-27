@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowLeft, Building2, LoaderCircle,
   ArrowUp, Cat, CirclePlus, AudioLines, Keyboard, Maximize2, Minimize2, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
-  SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight, Blocks,
+  SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, Volume2, X, ChevronRight, Blocks,
 } from 'lucide-react'
 import { useRoom } from './useRoom.js'
 import Cameras, { Viewer } from './Cameras.jsx'
@@ -63,7 +63,7 @@ function commandList(commands) {
   return [...items.values()]
 }
 
-function Transcript({ messages, who }) {
+function Transcript({ messages, review }) {
   const scroll = useRef(null)
   const [following, setFollowing] = useState(true)
   const latest = () => {
@@ -86,9 +86,11 @@ function Transcript({ messages, who }) {
       onScroll={({ currentTarget: el }) => setFollowing(el.scrollHeight - el.clientHeight - el.scrollTop < 52)}>
       {messages.map((m, i) => (
         <div key={m.id} className={m.isAgent ? 'reply' : 'request'}>
-          {m.isAgent && !messages[i - 1]?.isAgent && <strong>{who}</strong>}
+          {m.isAgent && messages[i - 1]?.speaker !== m.speaker && <strong>{m.speaker}</strong>}
           {m.text ? <p>{m.isAgent && m.final ? <RichText text={m.text} /> : m.text}</p> : !m.final && !m.error && <p className="waiting">{m.activity || 'Thinking'}…</p>}
           {m.error && <p className="chatError" role="alert">{m.error}</p>}
+          {m.error && !m.activity && messages[i - 1]?.id === m.requestId &&
+            <button className="linkBtn" onClick={() => review(messages[i - 1].text)}>Edit message</button>}
         </div>
       ))}
     </main>
@@ -107,7 +109,7 @@ function Draft({ value, onChange, who, typing, hide }) {
   return <textarea ref={field} rows={1} aria-label="Message" placeholder={`Message ${who}…`}
     value={value} autoComplete="off" autoFocus={typing} enterKeyHint="send"
     onChange={e => onChange(e.target.value)} onKeyDown={e => {
-      if (e.nativeEvent.isComposing) return
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
       if (e.key === 'Escape') { e.target.blur(); hide() }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
@@ -120,15 +122,17 @@ export default function App() {
   const r = useRoom()
   const sky = useSky()
   const [draft, setDraft] = useState('')
+  const [reviewText, setReviewText] = useState('')
   const [typing, setTyping] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [panels, setPanels] = useState(location.hash === '#finish-link' ? ['Integrations'] : [])
   const panel = panels.at(-1)
   const open = title => setPanels(stack => [...stack, title])
+  const review = text => { setReviewText(text); open('Review message') }
   const close = () => setPanels([])
   const [camera, setCamera] = useState(null)
   const cameras = () => open('Cameras')
-  const who = r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
+  const { who } = r
   const commands = commandList(r.cmdPills)
   const chat = r.messages.length > 0
   const compact = chat && r.connected && !expanded
@@ -140,9 +144,9 @@ export default function App() {
   const send = text => {
     if (!text.trim() || r.sending) return
     r.sendChatMessage(text.trim())
-    if (text === draft) setDraft('')
     setTyping(false)
     close()
+    return true
   }
   const start = () => {
     setExpanded(false)
@@ -186,7 +190,7 @@ export default function App() {
 
       {camera && <Viewer key={camera.id} camera={camera} choose={cameras} stop={() => setCamera(null)} />}
 
-      {chat ? <Transcript messages={r.messages} who={who} /> : (
+      {chat ? <Transcript messages={r.messages} review={review} /> : (
         <main className="welcome">
           <div className="skyline"><Building2 />{document.documentElement.dataset.city}</div>
           <h1>Good {sky.greeting},<br /><em>Leon.</em></h1>
@@ -216,6 +220,9 @@ export default function App() {
             {keyboard}
           </div>
         </>}
+        {r.connected && r.audioBlocked && <button className="resumeAudio" onClick={r.resumeAudio}>
+          <Volume2 />Enable call audio
+        </button>}
         {r.connected && !r.connecting && <div className="callBar">
           <Presence analysersRef={r.analysersRef} connected muted={r.muted} />
           <span role="status">{callStatus}</span>
@@ -226,7 +233,7 @@ export default function App() {
           <button className="primary hangup" onClick={r.disconnect}><PhoneOff /> End call</button>
           {!composing && keyboard}
         </div>}
-        {composing && <form className="composer" onSubmit={e => { e.preventDefault(); send(draft) }}>
+        {composing && <form className="composer" onSubmit={e => { e.preventDefault(); if (send(draft)) setDraft('') }}>
           {(!chat || compact) && <button type="button" className="circle" aria-label="Close keyboard"
             onClick={() => setTyping(false)}><X /></button>}
           <Draft value={draft} onChange={setDraft} who={who} typing={typing} hide={() => setTyping(false)} />
@@ -251,8 +258,17 @@ export default function App() {
           view={c => { setCamera(c); close() }} />}
         {panel === 'Frequent commands' && commands.map(({ text, label }) => {
           const Icon = shortcut(text)
-          return <button key={text} className="command" disabled={r.sending} onClick={() => send(text)}><Icon />{label}<ChevronRight /></button>
+          return <button key={text} className="command" onClick={() => review(text)}><Icon />{label}<ChevronRight /></button>
         })}
+        {panel === 'Review message' && <form onSubmit={e => { e.preventDefault(); send(reviewText) }}>
+          <textarea className="formArea" aria-label="Message" rows={4} value={reviewText}
+            onChange={e => setReviewText(e.target.value)} />
+          <div className="btnRow">
+            <button className="primary" type="submit" disabled={r.sending || !reviewText.trim()}>
+              <ArrowUp />Send
+            </button>
+          </div>
+        </form>}
         {panel === 'Set temp' && <form className="temperature" onSubmit={e => {
           e.preventDefault()
           send(`Set the thermostat to ${e.currentTarget.elements.temp.value} degrees Fahrenheit`)
@@ -272,7 +288,7 @@ export default function App() {
         {panel === 'New chat' && <>
           <p>Clear the current conversation from this screen?</p>
           <div className="btnRow">
-            <button className="primary" onClick={() => { r.clearChat(); setDraft(''); setTyping(false); close() }}><CirclePlus />New chat</button>
+            <button className="primary" onClick={() => { r.clearChat(); setTyping(!!draft); close() }}><CirclePlus />New chat</button>
             <button className="linkBtn" onClick={close}>Cancel</button>
           </div>
         </>}

@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import automations
+import env_store
 import petlibro_tools as feeder
 
 
@@ -20,8 +22,8 @@ class FeederTests(unittest.TestCase):
             "PETLIBRO_ENABLED": "true", "PETLIBRO_EMAIL": "test@example.invalid",
             "PETLIBRO_PWD_MD5": "test", "PETLIBRO_TOKEN": "fake",
         }, clear=True))
-        self.enterContext(patch.object(feeder, "_token", None))
-        self.enterContext(patch.object(feeder, "_upsert_env"))
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".env.local"
+        self.enterContext(patch.object(env_store, "PATH", path))
         self.first = {"deviceSn": "test", "online": True, "name": "Feeder"}
         self.calls = []
         calls, device = self.calls, self.first
@@ -60,6 +62,15 @@ class FeederTests(unittest.TestCase):
         self.first["online"] = False
         self.assertIn("offline", asyncio.run(feeder.feed(2)))
         self.assertEqual([path for path, _ in self.calls], ["/device/device/list"])
+
+    def test_relink_during_lookup_cannot_redirect_a_feed(self):
+        async def lookup():
+            env_store.save({"PETLIBRO_LINK_ID": "new", "PETLIBRO_DEVICE_SN": "other"})
+            return [self.first, {**self.first, "deviceSn": "other"}]
+
+        with patch.object(feeder, "devices", lookup):
+            self.assertIn("No feeding request", asyncio.run(feeder.feed(2)))
+        self.assertFalse(self.calls)
 
     def test_lost_confirmation_does_not_retry(self):
         with patch.object(feeder, "_post", side_effect=[

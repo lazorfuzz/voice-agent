@@ -64,27 +64,44 @@ function usePreview() {
 // server, and never upload audio if the person closed Settings mid-recording.
 async function sample(signal, setLabel, deviceId) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId } : true })
+  let timer, recorder
+  let interrupted = document.hidden
+  const stop = () => {
+    clearInterval(timer)
+    if (recorder?.state === 'recording') recorder.stop()
+    stream.getTracks().forEach(track => track.stop())
+  }
+  const onHide = () => {
+    if (document.hidden) { interrupted = true; stop() }
+  }
   try {
     signal.throwIfAborted()
-    const recorder = new MediaRecorder(stream)
+    if (interrupted) throw new DOMException('Recording interrupted', 'AbortError')
+    recorder = new MediaRecorder(stream)
     const chunks = []
     await new Promise((resolve, reject) => {
-      let seconds = 6
-      const stop = () => { if (recorder.state !== 'inactive') recorder.stop() }
       recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
-      recorder.onstop = () => { clearInterval(timer); resolve() }
-      recorder.onerror = () => { clearInterval(timer); reject(new Error('Recording failed')) }
+      recorder.onstop = resolve
+      recorder.onerror = () => reject(new Error('Recording failed'))
       recorder.start()
+      let seconds = 6
       setLabel('Recording · 6s')
-      const timer = setInterval(() => {
+      timer = setInterval(() => {
         if (--seconds === 0) stop()
         else setLabel('Recording · ' + seconds + 's')
       }, 1000)
       signal.addEventListener('abort', stop, { once: true })
+      document.addEventListener('visibilitychange', onHide)
     })
     signal.throwIfAborted()
+    if (interrupted) throw new DOMException('Recording interrupted', 'AbortError')
+    if (!chunks.length) throw new Error('No audio recorded')
     return new Blob(chunks, { type: recorder.mimeType })
-  } finally { stream.getTracks().forEach(track => track.stop()) }
+  } finally {
+    signal.removeEventListener('abort', stop)
+    document.removeEventListener('visibilitychange', onHide)
+    stop()
+  }
 }
 
 function useSpeakers(deviceId) {
@@ -131,7 +148,9 @@ function useSpeakers(deviceId) {
       return true
     } catch (e) {
       if (!attempt.signal.aborted) setError(e.name === 'NotAllowedError'
-        ? 'Allow microphone access to record your voice.' : 'Couldn’t save this voice. Check the microphone and try again.')
+        ? 'Allow microphone access to record your voice.'
+        : e.name === 'AbortError' ? 'Recording stopped. Keep this tab open while you record.'
+        : 'Couldn’t save this voice. Check the microphone and try again.')
       return false
     } finally {
       if (attempt === recording.current) { recording.current = null; setLabel('') }

@@ -4,6 +4,7 @@ import time
 import asyncio
 import logging
 import contextlib
+from functools import wraps
 import numpy as np
 
 _eot_log = logging.getLogger("kronik.eot")
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from livekit import agents
 from livekit.agents import (
     AgentServer, AgentSession, Agent, JobProcess, RoomInputOptions,
-    function_tool, RunContext,
+    function_tool as livekit_tool, RunContext,
 )
 from livekit.agents.llm import StopResponse
 from livekit.plugins import openai, silero, dtln
@@ -445,6 +446,22 @@ def _seed_examples(ambient: bool = False):
             call_id="seed_ign_1", name="ignore_input",
             output="Ignored; not addressed to me.", is_error=False))
     return seed
+
+
+def function_tool(fn):
+    """A voice session can outlive a connection removed in Settings."""
+    if fn.__name__ in config.ALWAYS_ON_TOOLS:
+        return livekit_tool(fn)
+    integration = next((name for name, spec in config.INTEGRATIONS.items()
+                        if fn.__name__ in spec["tools"]), None)
+
+    @wraps(fn)
+    async def checked(*args, **kwargs):
+        if not integration or not config.is_enabled(integration):
+            return "This integration is disconnected. Reconnect it in Settings → Integrations."
+        return await fn(*args, **kwargs)
+
+    return livekit_tool(checked)
 
 
 class Assistant(Agent):

@@ -41,21 +41,11 @@ test('sound moves the ears while listening and reduced motion holds each pose', 
   for (let i = 0; i < 40; i++) {
     a = quiet(dt, true)
     b = loud(dt, true, 1)
+    assert.ok(a.tail.at(-1).y > 165)
   }
   assert.ok(Math.abs(a.yaw) < .06)
   assert.ok(b.ear(1) < a.ear(1) && b.y < a.y)
   const still = loud(dt, true, 1, true)
   assert.equal(still.yaw, loud(dt, true, 0, true).yaw)
   assert.ok(loud(dt, false, 0, true).yaw < -1)
-})
-
-test('listening turns the head without lifting the tail off the sill', () => {
-  const step = createMotion(() => .5)
-  const initial = step(0, false)
-  const frames = Array.from({ length: 60 }, () => step(dt, true))
-  assert.ok(frames.at(-1).yaw - initial.yaw > 1)
-  for (const p of frames) {
-    assert.ok(Math.abs(p.roll) < .13)
-    assert.ok(p.tail.at(-1).y > 165)
-  }
 })

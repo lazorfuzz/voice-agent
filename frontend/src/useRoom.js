@@ -6,6 +6,21 @@ import { useHome } from './useHome.js'
 
 
 const idle = { state: '', text: 'Disconnected' }
+const micKey = 'kronik.microphone'
+
+function savedMic() {
+  try { return localStorage.getItem(micKey) || '' } catch { return '' }
+}
+
+function captureError(error) {
+  switch (error.name) {
+    case 'NotAllowedError': return 'Allow microphone access for calls, or use the keyboard to chat.'
+    case 'NotFoundError':
+    case 'OverconstrainedError': return 'No microphone found. Connect one or choose another in Settings.'
+    case 'NotReadableError': return 'Microphone unavailable. Close other apps using it or choose another in Settings.'
+    default: return 'Couldn’t open the microphone. Check your browser’s microphone settings.'
+  }
+}
 
 export function useRoom() {
   const [phase, setPhase] = useState('idle')
@@ -13,13 +28,15 @@ export function useRoom() {
   const [status, setStatus] = useState(idle)
   const [muted, setMuted] = useState(false)
   const [mics, setMics] = useState([])
-  const [selectedMic, setSelectedMic] = useState('')
+  const [selectedMic, setSelectedMic] = useState(savedMic)
+  const [switchingMic, setSwitchingMic] = useState(false)
+  const [audioBlocked, setAudioBlocked] = useState(false)
   const [micError, setMicError] = useState('')
   const current = useRef(null)
   const audioContext = useRef(null)
   const analysersRef = useRef({ you: null, agent: null })
   const profiles = useProfiles(selectedMic)
-  const { transcribe, ...chat } = useConversation(profiles.persona)
+  const { transcribe, ...chat } = useConversation(profiles)
   const home = useHome()
 
   // A joining call can be canceled at any point, even while the system
@@ -28,6 +45,8 @@ export function useRoom() {
     const call = current.current
     current.current = null
     call?.controller.abort()
+    clearTimeout(call?.timeout)
+    call?.track?.stop()
     call?.wakeLock?.release().catch(() => {})
     if (call) {
       for (const [track, el] of call.audio) {
@@ -40,6 +59,8 @@ export function useRoom() {
     setPhase('idle')
     setAgentState('')
     setMuted(false)
+    setSwitchingMic(false)
+    setAudioBlocked(false)
     setStatus(idle)
   }, [])
 
@@ -72,7 +93,10 @@ export function useRoom() {
       const found = devices.filter(d => d.kind === 'audioinput')
         .map((d, i) => ({ id:d.deviceId, label:d.label || (d.deviceId ? 'Microphone ' + (i+1) : 'Default microphone') }))
       setMics(found)
-      setSelectedMic(prev => found.some(d => d.id === prev) ? prev : (found[0]?.id || ''))
+      // Device IDs can be blank until the first permission grant.
+      if (found.some(d => d.id)) {
+        setSelectedMic(prev => found.some(d => d.id === prev) ? prev : found[0].id)
+      }
     } catch { /* no media API in insecure contexts */ }
   }, [])
 
@@ -80,17 +104,30 @@ export function useRoom() {
     setMicError('')
     const call = current.current
     if (call?.room) {
+      setSwitchingMic(true)
       try {
         const switched = await call.room.switchActiveDevice('audioinput', id)
         if (switched === false) throw new Error()
         if (call !== current.current) return
         analysersRef.current.you = meter(call.microphone()?.audioTrack)
       } catch {
-        setMicError('Couldn’t switch microphones. Check that the device is connected.')
+        if (call === current.current) setMicError('Couldn’t switch microphones. Check that the device is connected.')
         return
-      }
+      } finally { if (call === current.current) setSwitchingMic(false) }
     }
     setSelectedMic(id)
+    try { localStorage.setItem(micKey, id) } catch { /* Private browsing */ }
+  }
+
+  async function resumeAudio() {
+    const call = current.current
+    if (!call?.room) return
+    try {
+      await call.room.startAudio()
+      if (current.current === call) { setAudioBlocked(false); setStatus(idle) }
+    } catch {
+      if (current.current === call) setStatus({state:'error', text:'Allow sound for this site, then try again.'})
+    }
   }
 
   async function connect() {
@@ -102,14 +139,22 @@ export function useRoom() {
     setPhase('connecting')
     setMicError('')
     setStatus(idle)
-    let ready = false
     try {
-      // Request permission on the tap itself. Stop the short probe even
-      // when the user canceled before the OS finished prompting.
-      const probe = await navigator.mediaDevices.getUserMedia({ audio:true })
-      probe.getTracks().forEach(t => t.stop())
-      if (signal.aborted) return
-      ready = true
+      // Capture on the tap itself, then hand this same track to LiveKit.
+      // Ambient mode uses server denoising to preserve distant speech.
+      const audio = {
+        ...(selectedMic && selectedMic !== 'default' ? {deviceId:selectedMic} : {}),
+        echoCancellation:true, noiseSuppression:!ambient, autoGainControl:true,
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({audio})
+      const [mic] = stream.getAudioTracks()
+      if (signal.aborted) return mic.stop()
+      call.track = mic
+      call.timeout = setTimeout(() => {
+        if (current.current !== call) return
+        disconnect()
+        setStatus({state:'error', text:'The call timed out. Check your connection and try again.'})
+      }, 30000)
       try {
         audioContext.current ??= new (window.AudioContext || window.webkitAudioContext)()
         if (audioContext.current.state === 'suspended') audioContext.current.resume().catch(() => {})
@@ -119,7 +164,7 @@ export function useRoom() {
         room:new URLSearchParams(location.search).get('room') || 'voice',
         identity, persona, ambient:ambient ? 'on' : 'off',
       })
-      const [{ Room, RoomEvent, Track }, res] = await Promise.all([
+      const [{ Room, RoomEvent, Track, LocalAudioTrack }, res] = await Promise.all([
         import('livekit-client'), request('/token?' + params, {signal}),
       ])
       if (!res.ok) throw new Error('Voice service unavailable')
@@ -142,6 +187,7 @@ export function useRoom() {
       on(RoomEvent.ParticipantAttributesChanged, syncAgent)
       on(RoomEvent.ParticipantConnected, syncAgent)
       on(RoomEvent.ParticipantDisconnected, syncAgent)
+      on(RoomEvent.AudioPlaybackStatusChanged, playing => setAudioBlocked(!playing))
       on(RoomEvent.TranscriptionReceived, (segments, participant) => {
         transcribe(segments, !!participant?.identity && participant.identity !== identity)
       })
@@ -171,21 +217,21 @@ export function useRoom() {
       await room.connect(lkUrl, token, opts)
       if (signal.aborted) return room.disconnect()
       syncAgent()
-      // Ambient mode uses server denoising to preserve distant speech.
-      await room.localParticipant.setMicrophoneEnabled(true, {
-        ...(selectedMic && selectedMic !== 'default' ? {deviceId:selectedMic} : {}),
-        echoCancellation:true, noiseSuppression:!ambient, autoGainControl:true,
-      })
+      // Let LiveKit manage restarts when the user changes devices.
+      call.track = new LocalAudioTrack(mic, audio, false)
+      await room.localParticipant.publishTrack(call.track, {source:Track.Source.Microphone})
       if (signal.aborted) return room.disconnect()
+      clearTimeout(call.timeout)
+      setAudioBlocked(room.canPlaybackAudio === false)
       analysersRef.current.you = meter(call.microphone()?.audioTrack)
       populateMics()
       setPhase('connected')
       acquireWakeLock()
-    } catch {
+    } catch (error) {
       if (signal.aborted) return
       disconnect()
-      setStatus({ state:'error', text:ready ? 'Couldn’t connect to voice. Try again or send a message.'
-        : 'Allow microphone access for calls, or use the keyboard to chat.' })
+      setStatus({ state:'error', text:call.track ? 'Couldn’t connect to voice. Try again or send a message.'
+        : captureError(error) })
     }
   }
 
@@ -223,7 +269,8 @@ export function useRoom() {
     connected:phase === 'connected' || phase === 'reconnecting',
     connecting:phase === 'connecting', reconnecting:phase === 'reconnecting',
     connect, disconnect, cancelConnect:disconnect, toggleMute, changeMic,
-    agentState, status, mics, selectedMic, micError, muted, analysersRef,
+    agentState, status, mics, selectedMic, micError, switchingMic, muted, analysersRef,
+    audioBlocked, resumeAudio,
     dismissError: () => setStatus(idle),
   }
 }

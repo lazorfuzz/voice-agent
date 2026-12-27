@@ -62,7 +62,7 @@ function LinkForm({ camera, back, save }) {
   const [error, setError] = useState('')
   const [remove, setRemove] = useState(false)
   const [format, setFormat] = useState(camera?.type || 'video')
-  const manual = useRef(false)
+  const manual = useRef(camera && camera.type !== streamFormat(camera.url))
   function submit(e) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
@@ -143,11 +143,13 @@ export default function Cameras({ view, playing, stop }) {
   }
 
   const back = () => { setForm(null); setError('') }
+  const matches = camera => camera.name.toLowerCase().includes(query.trim().toLowerCase())
   const change = (camera) => {
     const next = updateLinks(links, form.camera, camera)
     try { saveLinks(next) }
     catch { setError('Allow browser storage to save camera links.'); return }
     setLinks(next)
+    if (!camera || !matches(camera)) setQuery('')
     const active = form.camera && playing?.id === form.camera.id
     if (!camera && active) stop()
     if (camera && (!form.camera || active)) view(camera)
@@ -156,7 +158,7 @@ export default function Cameras({ view, playing, stop }) {
   const connected = ring.status === 'connected'
   const expired = ring.status === 'expired'
   const cameras = [...ring.cameras.map(c => ({ ...c, type: 'ring' })), ...links]
-  const filtered = cameras.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const filtered = cameras.filter(matches)
   const counts = new Map()
   for (const c of cameras) counts.set(c.name, (counts.get(c.name) || 0) + 1)
 

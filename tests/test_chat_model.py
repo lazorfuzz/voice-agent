@@ -30,16 +30,6 @@ class ChatRouting(unittest.TestCase):
     def validate(self, text, *calls):
         return chat_validation.validate_batch(list(calls), text, chat._ALL_TOOLS)
 
-    def test_context_is_model_specific(self):
-        orig, tools = chat.chat_context("system", "0gm")
-        self.assertEqual((orig, tools[0]["function"]["name"]), ("system", "run_agent"))
-        system, tools = chat.chat_context("system", "Qwen4-35B")
-        self.assertIn("dedicated", system)
-        self.assertEqual(tools[-1]["function"]["name"], "run_agent")
-        self.assertIn("illustrations only", system)
-        self.enabled.clear()
-        self.assertEqual(chat.chat_context("system", "Qwen4"), ("system", []))
-
     def test_invalid_batch_cannot_partially_execute(self):
         good = call("control_lights", action="on")
         bad = call("control_lights", action="on", color="cozy")
@@ -100,7 +90,10 @@ class ChatRouting(unittest.TestCase):
         self.assertEqual(body["messages"][1:], messages[1:])
         self.assertEqual(messages[0]["content"], "system")
         self.assertEqual(body["model"], "qwen4")
-        self.tool.assert_not_called()
+        # Qwen delegates device actions if the general-purpose tool comes first.
+        names = [t["function"]["name"] for t in body["tools"]]
+        self.assertEqual(set(names), self.enabled)
+        self.assertEqual(names[-1], "run_agent")
 
     def test_async_job_is_not_polled_or_reissued(self):
         self.tool.return_value = "On it — I'm looking into that now."

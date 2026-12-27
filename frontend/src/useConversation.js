@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { request } from './api.js'
 import { activityLabel, historyFor, readReply } from './conversation.js'
 
-export function useConversation(persona) {
+export function useConversation({ persona, personaList }) {
+  const who = personaList.find(p => p.key === persona)?.label || 'Kronik'
   const [messages, setMessages] = useState([])
   const [sending, setSending] = useState(false)
   const waiting = useRef(false)
@@ -17,13 +18,13 @@ export function useConversation(persona) {
           if (index !== -1) next.splice(index, 1)
           continue
         }
-        const message = { id, text, final, isAgent }
+        const message = { id, text, final, isAgent, speaker: isAgent ? who : null }
         if (index === -1) next.push(message)
         else next[index] = message
       }
       return next
     })
-  }, [])
+  }, [who])
 
   async function sendChatMessage(input) {
     const text = input.trim()
@@ -35,7 +36,7 @@ export function useConversation(persona) {
     const id = 'a-' + turn.current
     setMessages(prev => [...prev,
       { id: requestId, isAgent: false, text, final: true },
-      { id, requestId, isAgent: true, text: '', final: false }])
+      { id, requestId, isAgent: true, speaker: who, text: '', final: false }])
     const update = patch => setMessages(prev => prev.map(m => m.id === id ? { ...m, ...patch } : m))
     let reply = '', activity = '', error = ''
     try {
@@ -64,5 +65,5 @@ export function useConversation(persona) {
     }
   }
 
-  return { transcribe, messages, sending, sendChatMessage, clearChat: () => setMessages([]) }
+  return { who, transcribe, messages, sending, sendChatMessage, clearChat: () => setMessages([]) }
 }

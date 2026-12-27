@@ -17,8 +17,6 @@ import aiohttp
 BASE = "https://api.us.petlibro.com"
 _APP_SN = "c35772530d1041699c87fe62348507a8"
 
-_token = None
-_link = None
 _log = logging.getLogger(__name__)
 
 
@@ -26,9 +24,13 @@ def md5(pw: str) -> str:
     return hashlib.md5(pw.encode("utf-8")).hexdigest()
 
 
+class _ConnectionChanged(RuntimeError):
+    pass
+
+
 def _upsert_env(key, value, link):
     if not env_store.save({key: value}, expected={"PETLIBRO_LINK_ID": link}):
-        raise RuntimeError("Feeder connection changed")
+        raise _ConnectionChanged("Feeder connection changed")
 
 
 def _tz():
@@ -62,28 +64,27 @@ async def authenticate(email, pmd5, country):
     return d["data"]["token"]
 
 
-async def login():
-    global _token
-    link = env_store.get("PETLIBRO_LINK_ID")
+async def login(link=None):
+    current = env_store.get("PETLIBRO_LINK_ID")
+    if link is not None and link != current:
+        raise _ConnectionChanged("Feeder connection changed")
     token = await authenticate(env_store.get("PETLIBRO_EMAIL"), env_store.get("PETLIBRO_PWD_MD5"),
                                env_store.get("PETLIBRO_COUNTRY", "US"))
-    _upsert_env("PETLIBRO_TOKEN", token, link)
-    _token = token
+    _upsert_env("PETLIBRO_TOKEN", token, current)
     return token
 
 
-async def _call(path, body):
+async def _call(path, body, *, link=None):
     """POST an authenticated endpoint; transparently re-login once if the token lapsed."""
-    global _token, _link
-    link = env_store.get("PETLIBRO_LINK_ID")
-    if _token is None or link != _link:
-        _link = link
-        _token = env_store.get("PETLIBRO_TOKEN") or await login()
-    d = await _post(path, body, token=_token)
+    if link is None:
+        link = env_store.get("PETLIBRO_LINK_ID")
+    token = env_store.get("PETLIBRO_TOKEN") or await login(link)
+    if link != env_store.get("PETLIBRO_LINK_ID"):
+        raise _ConnectionChanged("Feeder connection changed")
+    d = await _post(path, body, token=token)
     # token-expiry / unauthorized codes -> re-login and retry once
     if d.get("code") in (1009, 1005, 401) or (d.get("msg") or "").upper() in ("TOKEN_ERROR", "NOT_LOGIN"):
-        await login()
-        d = await _post(path, body, token=_token)
+        d = await _post(path, body, token=await login(link))
     return d
 
 
@@ -154,6 +155,8 @@ async def status() -> str:
 
 @_resilient
 async def feed(portions: int = 1) -> str:
+    # A feeder can be replaced in Settings while the device lookup is in flight.
+    link = env_store.get("PETLIBRO_LINK_ID")
     d = await _first()
     if not d:
         return "Couldn't find a PetLibro feeder on the account."
@@ -164,9 +167,11 @@ async def feed(portions: int = 1) -> str:
     n = max(1, min(int(portions or 1), cap))
     try:
         d = await _call("/device/device/manualFeeding",
-                        {"deviceSn": sn, "grainNum": n, "requestId": uuid.uuid4().hex})
+                        {"deviceSn": sn, "grainNum": n, "requestId": uuid.uuid4().hex}, link=link)
         if not isinstance(d, dict) or "code" not in d:
             raise ValueError("Missing feeding confirmation")
+    except _ConnectionChanged:
+        return "Couldn't feed because the feeder connection changed. No feeding request was accepted."
     except Exception as e:
         # A lost response can follow a successful dispense. Never retry blindly.
         _log.warning("PetLibro feed unconfirmed (%s)", type(e).__name__)

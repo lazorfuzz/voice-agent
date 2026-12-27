@@ -103,13 +103,13 @@ function prerequisite(id, info) {
   if (id === 'doordash' && !info.doordash) return <>Get the approved <a href="https://developer.doordash.com/en-US/docs/cli/tutorials/get_started/" target="_blank" rel="noreferrer">DoorDash CLI</a> and place dd-cli in ~/.local/bin on the host, then reopen Integrations.</>
 }
 
-function ConnectForm({ id, info, run, busy }) {
+function ConnectForm({ id, info, run, busy, hidden }) {
   const [lights, setLights] = useState(info.lights)
   const [host, setHost] = useState(info.tvHost || '')
   const [devices, setDevices] = useState(null)
   const [note, setNote] = useState('')
   const missing = prerequisite(id, info)
-  if (missing) return <p className="fieldHint">{missing}</p>
+  if (missing) return <p className="fieldHint" hidden={hidden}>{missing}</p>
 
   async function discover() {
     setNote('')
@@ -137,7 +137,7 @@ function ConnectForm({ id, info, run, busy }) {
       login:e.nativeEvent.submitter?.name === 'login'})
   }
 
-  return <form onSubmit={submit}>
+  return <form onSubmit={submit} hidden={hidden}>
     <fieldset disabled={!!busy}>
       {['wiz','tv'].includes(id) && <>
         <p className="fieldHint">{id === 'wiz'
@@ -285,13 +285,15 @@ function Setup({ id, info, resume, back, reload }) {
             <Field name="pin" label="Code on the TV" autoFocus autoComplete="one-time-code" maxLength={6}
               pattern="[a-fA-F0-9]{6}" title="Enter the six characters shown on the TV" />
             <button className="primary">{busy ? 'Pairing…' : 'Finish pairing'}</button>
+            <button type="button" className="linkBtn" onClick={() => {
+              cancel(ticket.current)
+              ticket.current = null
+              setStep(null)
+            }}>Back to TV selection</button>
           </fieldset>
         </form>
       default:
-        return <>
-          <ConnectForm {...{id, info, run, busy}} />
-          {linked && <DeviceExtras {...{id, busy, run, info}} />}
-        </>
+        return linked && <DeviceExtras {...{id, busy, run, info}} />
     }
   }
 
@@ -303,6 +305,8 @@ function Setup({ id, info, resume, back, reload }) {
       </div>
       <button className="linkBtn" aria-label="All integrations" onClick={back}><List />All services</button>
     </div>
+    {busy !== 'authorize' && (!step || step.status === 'pin' || step.status === 'remove') &&
+      <ConnectForm {...{id, info, run, busy}} hidden={!!step} />}
     {content()}
     {searchReady && <p role="status" className="setupSuccess"><Check />App search is ready.</p>}
     {error && <p role="alert" className="formErr">{error}</p>}

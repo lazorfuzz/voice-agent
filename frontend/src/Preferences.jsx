@@ -164,7 +164,8 @@ export default function Preferences({ r, who, close, cameras, children }) {
     </div>
     <div className="prefField">
       <label className="fieldLabel" htmlFor="microphone">Microphone</label>
-      <select className="fieldSelect" id="microphone" value={r.selectedMic} onChange={e => r.changeMic(e.target.value)}>
+      <select className="fieldSelect" id="microphone" value={r.selectedMic}
+        disabled={r.enrolling || r.connecting || r.switchingMic} onChange={e => r.changeMic(e.target.value)}>
         {r.mics.length ? r.mics.map(m => <option key={m.id} value={m.id}>{m.label}</option>)
           : <option value="">Default microphone</option>}
       </select>

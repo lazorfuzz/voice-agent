@@ -3,7 +3,7 @@ import {
   Bell, Bolt, Cat, CheckCheck, ChevronDown, CircleAlert, Lightbulb, MoonStar, Newspaper, Search,
   RotateCw, Thermometer, AlarmClock, Ticket, X,
 } from 'lucide-react'
-import { fetchActivity } from './api.js'
+import { usePolling } from './usePolling.js'
 import { activityResults, needsAttention, statusLabel } from './activity.js'
 import RichText from './RichText.jsx'
 import './activity.css'
@@ -109,8 +109,10 @@ function ActivitySheet({ items, seen, mark, close, error, retry }) {
           value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your activity"
           onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); endSearch() } }} />}
         <div className="activityLog" key={filter + query}>
-          {error && <div className="activityMessage" role="alert">{error}
-            <button className="linkBtn" onClick={retry}><RotateCw />Retry</button>
+          {error && <div className="activityMessage" role="alert">
+            {error === 'signed out'
+              ? <>Sign in to see your activity.<a className="linkBtn" href="/login">Sign in</a></>
+              : <>Couldn’t refresh activity.<button className="linkBtn" onClick={retry}><RotateCw />Retry</button></>}
           </div>}
           {!error && !items && <p className="activityMessage" role="status">Loading activity…</p>}
           {items && (issueCount > 0 || attention || unread.length > 0) && <div className="activityTools">
@@ -119,7 +121,7 @@ function ActivitySheet({ items, seen, mark, close, error, retry }) {
               <CircleAlert />Needs attention <b>{issueCount}</b>
             </button>}
             {unread.length > 0 && <button className="linkBtn" onClick={() => mark(unread.map(row => row.id))}>
-              <CheckCheck />{query || attention ? 'Mark read' : 'Mark all read'}
+              <CheckCheck />{filter !== 'All' || query || attention ? 'Mark ' + unread.length + ' read' : 'Mark all read'}
             </button>}
           </div>}
           {!error && items && !groups.size && <div className="activityMessage" role="status">
@@ -147,44 +149,16 @@ function ActivitySheet({ items, seen, mark, close, error, retry }) {
 export default function Activity() {
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState(readIds)
-  const [items, setItems] = useState(null)
-  const [ids, setIds] = useState([])
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  const feed = '/commands/activity'
+  const {data, path, error, retry} = usePolling(open ? feed : feed + '?summary=1', open ? 15000 : 60000)
+  const ids = (data?.items || []).map(item => item.id)
   useEffect(() => {
-    let controller
-    async function refresh() {
-      if (document.hidden) return
-      controller?.abort()
-      const request = controller = new AbortController()
-      const timeout = setTimeout(() => request.abort('timeout'), 12000)
-      try {
-        const rows = await fetchActivity(!open, request.signal)
-        if (request.signal.aborted) return
-        setIds(rows.map(item => item.id))
-        if (open) setItems(rows)
-        setError('')
-      } catch (err) {
-        if (request.signal.aborted && request.signal.reason !== 'timeout') return
-        const signedOut = err.status === 401
-        if (signedOut) { setItems(null); setIds([]) }
-        setError(signedOut ? err.message : 'Couldn’t refresh activity.')
-      } finally { clearTimeout(timeout) }
-    }
-    const sync = event => { if (event.key === readKey) setSeen(readIds()) }
-    refresh()
-    const timer = setInterval(refresh, open ? 15000 : 60000)
-    document.addEventListener('visibilitychange', refresh)
+    const sync = event => { if (!event.key || event.key === readKey) setSeen(readIds()) }
     window.addEventListener('storage', sync)
-    return () => {
-      controller?.abort()
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-      window.removeEventListener('storage', sync)
-    }
-  }, [open, attempt])
+    return () => window.removeEventListener('storage', sync)
+  }, [])
   const mark = keys => {
-    const updated = new Set([...seen, ...keys])
+    const updated = new Set([...readIds(), ...seen, ...keys])
     const next = new Set(ids.filter(key => updated.has(key)))
     setSeen(next)
     try { localStorage.setItem(readKey, JSON.stringify([...next])) } catch { /* Private browsing */ }
@@ -195,8 +169,7 @@ export default function Activity() {
       aria-label={count ? 'Activity, ' + count + ' unread' : 'Activity'} onClick={() => setOpen(true)}>
       <Bell /><span>Activity</span>{count > 0 && <b>{count > 99 ? '99+' : count}</b>}
     </button>
-    {open && <ActivitySheet items={items} seen={seen} mark={mark} error={error}
-      close={() => { setOpen(false); setItems(null) }}
-      retry={() => { setError(''); setAttempt(attempt + 1) }} />}
+    {open && <ActivitySheet items={path === feed ? data?.items : null} seen={seen} mark={mark}
+      error={error} retry={retry} close={() => setOpen(false)} />}
   </>
 }
