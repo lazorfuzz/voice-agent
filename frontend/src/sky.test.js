@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { skyAt } from './sky.js'
+import { skyAt } from '../public/landscape/sky.js'
 
 const at = (hour, minute = 0) => skyAt(new Date(2026, 11, 17, hour, minute))
 

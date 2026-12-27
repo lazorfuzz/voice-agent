@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Bell, Bolt, Cat, CheckCheck, ChevronDown, Lightbulb, MoonStar, Newspaper,
+  Bell, Bolt, Cat, CheckCheck, ChevronDown, CircleAlert, Lightbulb, MoonStar, Newspaper, Search,
   RotateCw, Thermometer, AlarmClock, Ticket, X,
 } from 'lucide-react'
-import { fetchActivity } from './useRoom.js'
+import { fetchActivity } from './api.js'
+import { activityResults, needsAttention, statusLabel } from './activity.js'
+import RichText from './RichText.jsx'
 import './activity.css'
 
 const readKey = 'kronik.activity.read'
@@ -24,42 +26,24 @@ function dayLabel(time) {
     year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
 }
 
-const labels = {
-  created: 'Routine added', paused: 'Paused for approval', error: 'Needs attention',
-  sent: 'Sent by iMessage', skipped: 'Skipped', unchanged: 'No changes',
-}
 const icons = { control_lights: Lightbulb, feed_cat: Cat, set_thermostat_temperature: Thermometer,
   set_thermostat_mode: Thermometer, reminder: AlarmClock, watch_tickets: Ticket }
-
-// Render links in briefs as links, keeping all other content as plain React text.
-function RichText({ text }) {
-  const parts = text.split(/(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s]+|\*\*[^*]+\*\*)/gi)
-  return parts.map((part, i) => {
-    if (i % 2 === 0) return part
-    if (part.startsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>
-    const link = part.match(/^\[(.+)\]\((.+)\)$/)
-    const href = link ? link[2] : part.replace(/[.,;!?]+$/, '')
-    return <span key={i}><a href={href} target="_blank" rel="noopener noreferrer">{link ? link[1] : href}</a>
-      {!link && part.slice(href.length)}</span>
-  })
-}
 
 function Entry({ item, unread, mark }) {
   const [open, setOpen] = useState(false)
   const { title, source, status, text, tool, ts } = item
   const Icon = source === 'dream' ? MoonStar : source === 'brief' ? Newspaper :
     source === 'rec_watch' ? Ticket : icons[tool] || Bolt
-  const label = labels[status] || (source === 'brief' ? 'Brief' : '')
+  const label = statusLabel(item)
   const date = new Date(ts * 1000)
   return (
-    <article className={'event ' + source + (unread ? ' unread' : '')}>
-      <button className="eventButton" aria-expanded={open} onClick={() => { mark([item.id]); setOpen(!open) }}>
-        <span className="eventIcon"><Icon /></span>
+    <article className={'event ' + source + (needsAttention(item) ? ' attention' : '')}>
+      <button className="eventButton" aria-expanded={open} onClick={() => { if (unread) mark([item.id]); setOpen(!open) }}>
+        <span className="eventIcon"><Icon />{unread && <i role="img" aria-label="Unread" />}</span>
         <span className="eventCopy">
           <span className="eventMeta">
             <time dateTime={date.toISOString()}>{clock.format(date)}</time>
             {label && <span className={status}>{label}</span>}
-            {unread && <i aria-label="Unread" />}
           </span>
           <strong>{title}</strong>
           {!open && <span className="eventPreview">{text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1').replaceAll('**', '')}</span>}
@@ -74,18 +58,34 @@ function Entry({ item, unread, mark }) {
 function ActivitySheet({ items, seen, mark, close, error, retry }) {
   const dialog = useRef(null)
   const [filter, setFilter] = useState('All')
+  const [attention, setAttention] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const [query, setQuery] = useState('')
+  const searchButton = useRef(null)
+  const { visible, issueCount } = activityResults(items || [], filter, query, attention)
+  const unread = visible.filter(item => !seen.has(item.id))
+
+  function changeFilter(next) {
+    setFilter(next)
+    setAttention(false)
+  }
+
+  function endSearch() {
+    setSearching(false)
+    setQuery('')
+    searchButton.current.focus()
+  }
+
   useEffect(() => { dialog.current.showModal() }, [])
   const groups = new Map()
-  for (const item of items || []) {
-    if (filter !== 'All' && (filter === 'Overnight') !== (item.source === 'dream')) continue
+  for (const item of visible) {
     const label = dayLabel(item.ts * 1000)
     if (!groups.has(label)) groups.set(label, [])
     groups.get(label).push(item)
   }
-  const visible = [...groups.values()].flat()
-  const unread = visible.some(item => !seen.has(item.id))
   return (
     <dialog ref={dialog} className="activitySheet" aria-labelledby="activity-title" onClose={close}
+      onCancel={e => { if (searching) { e.preventDefault(); endSearch() } }}
       onClick={e => { if (e.target === dialog.current) dialog.current.close() }}>
       <section>
         <div className="activitySky">
@@ -99,26 +99,43 @@ function ActivitySheet({ items, seen, mark, close, error, retry }) {
         </div>
         <div className="activityTabs" role="group" aria-label="Filter activity">
           {['All','Overnight','Automations'].map(label =>
-            <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}
+            <button key={label} aria-pressed={filter === label} onClick={() => changeFilter(label)}>{label}</button>)}
+          <button className="circle" ref={searchButton} aria-label={searching ? 'Close search' : 'Search activity'}
+            aria-expanded={searching} onClick={() => searching ? endSearch() : setSearching(true)}>
+            {searching ? <X /> : <Search />}
+          </button>
         </div>
-        <div className="activityLog" key={filter}>
+        {searching && <input type="search" autoFocus aria-label="Search activity" className="activitySearch formInput"
+          value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your activity"
+          onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); endSearch() } }} />}
+        <div className="activityLog" key={filter + query}>
           {error && <div className="activityMessage" role="alert">{error}
             <button className="linkBtn" onClick={retry}><RotateCw />Retry</button>
           </div>}
           {!error && !items && <p className="activityMessage" role="status">Loading activity…</p>}
-          {!error && items && !groups.size && <div className="activityMessage">
-            {filter === 'Overnight' ? <MoonStar /> : <Bell />}
-            <strong>{filter === 'Overnight' ? 'No overnight reviews yet' :
+          {items && (issueCount > 0 || attention || unread.length > 0) && <div className="activityTools">
+            {(issueCount > 0 || attention) && <button aria-label="Needs attention" aria-pressed={attention}
+              className="issueToggle" onClick={() => setAttention(!attention)}>
+              <CircleAlert />Needs attention <b>{issueCount}</b>
+            </button>}
+            {unread.length > 0 && <button className="linkBtn" onClick={() => mark(unread.map(row => row.id))}>
+              <CheckCheck />{query || attention ? 'Mark read' : 'Mark all read'}
+            </button>}
+          </div>}
+          {!error && items && !groups.size && <div className="activityMessage" role="status">
+            {query ? <Search /> : filter === 'Overnight' ? <MoonStar /> : <Bell />}
+            <strong>{query ? 'No matching results' : attention ? 'Nothing needs attention' :
+              filter === 'Overnight' ? 'No overnight reviews yet' :
               filter === 'Automations' ? 'No runs yet' : 'Nothing here yet'}</strong>
-            {filter === 'Overnight' ? 'Kronik’s next review will appear here in the morning.' :
+            {(query || attention) ?
+              <button className="linkBtn" onClick={() => { setQuery(''); changeFilter('All') }}>Show all activity</button> :
+              filter === 'Overnight' ? 'Kronik’s next review will appear here in the morning.' :
               filter === 'Automations' ? 'Your next scheduled run will appear here.' :
               'Overnight reviews and automation results will appear here.'}
           </div>}
-          {[...groups].map(([day, rows], index) =>
+          {[...groups].map(([day, rows]) =>
             <section key={day}>
-              <div className="dayTitle"><h3>{day}</h3>
-                {index === 0 && unread && <button className="linkBtn" onClick={() => mark(visible.map(row => row.id))}><CheckCheck />Mark all read</button>}
-              </div>
+              <h3 className="dayTitle">{day}</h3>
               {rows.map(item => <Entry key={item.id} item={item} unread={!seen.has(item.id)} mark={mark} />)}
             </section>)}
         </div>

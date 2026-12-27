@@ -74,6 +74,13 @@ h1{
   font:400 clamp(33px,min(10.8vw,5.9dvh),90px)/.96 var(--serif);
   letter-spacing:-.053em;text-shadow:0 2px 24px #05102261
 }
+.skyline{
+  display:flex;align-items:center;gap:7px;margin-bottom:11px;
+  font-size:11px;line-height:1.2;font-weight:650;text-transform:uppercase;
+  letter-spacing:.16em;text-shadow:0 1px 12px #071326
+}
+.skyline svg{width:15px;height:15px;stroke-width:1.7}
+h1 em{color:#ffe5c3}
 .primary{
   background:linear-gradient(120deg,#f9e7ca,#fff9ed 55%,#fceacc);color:#130f0b;border-radius:100px;
   min-height:54px;padding:0 24px;font-weight:700;letter-spacing:-.025em;

@@ -13,6 +13,17 @@ export function cameraUrl(value, secure = true) {
   return url.href
 }
 
+export function streamFormat(value) {
+  return /\.(?:mjpeg|mjpg)$/i.test(value.split(/[?#]/)[0]) ? 'mjpeg' : 'video'
+}
+
+// An edit should retain its place in the switcher.
+export function updateLinks(links, original, camera) {
+  if (!original) return [...links, camera]
+  if (!camera) return links.filter(c => c.id !== original.id)
+  return links.map(c => c.id === original.id ? camera : c)
+}
+
 export function savedLinks() {
   try {
     const links = JSON.parse(localStorage.getItem(STORAGE) || '[]')

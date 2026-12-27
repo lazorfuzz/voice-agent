@@ -1,4 +1,5 @@
 .cameraPicker,.cameraForm,.cameraForm label,.cameraSection{display:grid;gap:12px;min-width:0}
+.cameraPicker,.panel .cameraForm{grid-template-columns:minmax(0,1fr)}
 .cameraForm h3{font-size:21px;line-height:1.2;letter-spacing:-.025em;margin:0}
 .panel .cameraForm{text-align:left;gap:16px}
 .cameraForm label{font-size:14px;font-weight:600;gap:6px}
@@ -10,42 +11,82 @@
 .cameraSecret{display:flex;align-items:center;position:relative;min-width:0}
 .cameraSecret input{padding-right:50px}
 .cameraSecret button{position:absolute;right:2px;color:var(--muted)}
+.cameraRemove{display:flex;gap:8px 15px;flex-wrap:wrap;justify-content:space-between;padding:13px;
+  background:#ff998f0c;border:1px solid #ff998f33;border-radius:15px;font-size:14px}
+.cameraRemove p{width:100%}
+.cameraFilter{position:relative;display:flex;align-items:center}
+.cameraFilter svg{position:absolute;left:14px;width:18px;pointer-events:none;color:var(--muted)}
+.cameraPicker .cameraFilter input{padding:10px 13px 10px 42px;background:#ffffff08;border-color:#ffffff22;font-size:16px}
+.cameraEmpty{display:grid;justify-items:center;gap:5px;font-size:14px;color:var(--muted);padding:14px 0}
 .cameraSection{gap:9px}
+.cameraSection .fieldTop{margin-top:3px}
+.cameraSection .fieldLabel{font-size:14px}
 .cameraChoice,.cameraRow{display:flex;width:100%;align-items:center;gap:13px;text-align:left;min-width:0}
-.cameraChoice{justify-content:start;padding:13px 4px}
+.cameraChoice{justify-content:start;padding:10px 6px}
 .cameraChoice>span:nth-child(2){display:grid;text-align:left;line-height:1.4;flex:1;min-width:0;overflow-wrap:anywhere;gap:2px}
 .cameraChoice strong{font-weight:600;font-size:16px;letter-spacing:-.02em}
 .cameraChoice small{font-size:13px;color:var(--muted)}
-.cameraChoice.source{padding:15px 13px;border:1px solid var(--edge);border-radius:18px;background:linear-gradient(130deg,#fff5d90c,#fff8ee04)}
+.cameraChoice.source{padding:12px 13px;border:1px solid var(--edge);border-radius:18px;background:linear-gradient(130deg,#fff5d90c,#fff8ee04)}
 .cameraChoice.source>svg,.cameraRow .circle{color:var(--muted)}
 .cameraRow .circle svg{width:17px}
-.cameraRow{border-bottom:1px solid var(--edge);gap:4px}
+.cameraRow{gap:4px;border-radius:14px}
+.cameraRow+.cameraRow{box-shadow:0 -1px #ffffff0d}
+.cameraRow.selected{background:#9de8ca0d}
+.cameraRow.selected .lens{color:#95eac4;background:#97f7c818}
+.cameraRow.selected small{color:#a2e4ce}
+.cameraChoice:focus-visible,.cameraRow button:focus-visible{outline-offset:-3px}
 .cameraChoice.source:is(button):hover,.cameraRow:hover{background-color:#fff1}
-.lens{background:#ffc48118;border-radius:14px;color:var(--accent);width:42px;height:42px;display:grid;place-items:center;flex:none}
+.lens{background:#ffc48118;border-radius:13px;color:var(--accent);width:38px;height:38px;display:grid;place-items:center;flex:none}
 .lens svg{width:23px;height:23px;stroke-width:1.65}
 .ringLens{color:#95d8ff;background:#6ab8ff1c}
-.cameraList{max-height:42dvh;overflow:auto;scrollbar-width:thin}
+.cameraList{max-height:clamp(135px,min(46dvh,88dvh - 425px),390px);overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#ffffff38 transparent}
+
 .camera{position:absolute;z-index:2;right:var(--x);top:calc(env(safe-area-inset-top) + 78px);
   width:min(440px,100% - 2 * var(--x));overflow:hidden;border-radius:20px;
   background:var(--paper);box-shadow:0 12px 48px #081f2f66;border:1px solid var(--edge)}
-.cameraBar,.switchCamera{display:flex;align-items:center}
+.cameraBar,.switchCamera,.cameraRecovery{display:flex;align-items:center}
+.cameraBar{background:linear-gradient(110deg,#f6b58912,#fff0)}
+.cameraRecovery{gap:20px}
+.cameraRecovery .linkBtn{min-height:40px}
+.camera .viewFrame [role=alert]{background:radial-gradient(ellipse at 50% 30%,#352835,#15151b)}
+.camera .viewFrame [role=alert] svg{color:var(--accent)}
+.camera .viewFrame [role=alert] p{max-width:280px}
+.switchCamera:hover strong{color:var(--accent)}
 .cameraBar{padding:3px 5px 3px 14px;font-size:15px}
 .switchCamera{justify-content:start;min-width:0;flex:1;min-height:44px}
 .switchCamera strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .switchCamera svg{width:17px;color:var(--muted)}
 .lensDot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
-.lensDot.on{background:#85efc6}
+.lensDot.on{background:#85efc6;box-shadow:0 0 8px #85efc668}
 .viewFrame{position:relative;background:#060609;aspect-ratio:16/9;max-height:46dvh;width:100%}
 .viewFrame video,.viewFrame img{display:block;width:100%;height:100%;object-fit:contain}
 .viewFrame>div{display:flex;align-items:center;justify-content:center;flex-direction:column;position:absolute;inset:0;
   gap:8px;background:#101015;color:var(--muted);font-size:14px;text-align:center;padding:12px}
 .viewFrame [role=status]{pointer-events:none}
-.viewFrame [role=status] svg{animation:camWait 1.3s linear infinite;color:var(--accent)}
+.viewFrame .leaveFullscreen{display:none}
+.viewFrame:fullscreen{max-height:none}
+.viewFrame:fullscreen .leaveFullscreen{position:absolute;display:flex;top:16px;right:16px;z-index:1;background:#19191fa8}
+.camWait{animation:camWait 1.3s linear infinite;color:var(--accent)}
 @keyframes camWait{to{transform:rotate(360deg)}}
 @media(max-width:380px){
-  .actions{gap:0}
-  .actions .circle{width:38px}
   .cameraChoice.source{gap:9px;padding:12px 10px}
   .cameraChoice strong{font-size:15px}
   .lens{width:36px;height:36px;border-radius:12px}
+}
+
+/* Keep the most recent reply visible when the live viewer shares the screen. */
+@media(max-width:1450px) {
+  .app.chatting .camera{position:relative;inset:auto;align-self:center;flex:none}
+  .app.chatting .viewFrame{max-height:clamp(105px,25dvh,240px)}
+}
+@media(max-width:980px) {
+  .camera + .welcome{visibility:hidden}
+}
+@media(max-height:570px) {
+  .app .camera{top:54px}
+  .camera .viewFrame{max-height:max(84px,100dvh - 263px)}
+  .app.chatting .viewFrame{max-height:clamp(78px,23dvh,120px)}
+  .camera .viewFrame>div{font-size:13px;gap:2px;overflow:auto}
+  .camera .viewFrame [role=alert]>svg{display:none}
 }

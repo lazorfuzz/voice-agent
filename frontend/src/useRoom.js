@@ -1,523 +1,229 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { request } from './api.js'
+import { useConversation } from './useConversation.js'
+import { useProfiles } from './useProfiles.js'
+import { useHome } from './useHome.js'
 
-// same-origin when served behind the HTTPS proxy (iPhone/LAN); direct on localhost dev
-const sameOrigin = (location.protocol === 'https:' || location.port === '8443')
-const TOKEN_URL = sameOrigin ? '/token' : 'http://127.0.0.1:8790/token'
-// Text chat goes over plain HTTP/SSE (not the WebRTC data channel), so it works
-// off-network with no TURN. Independent of the LiveKit voice session.
-const CHAT_URL = sameOrigin ? '/chat' : 'http://127.0.0.1:8790/chat'
-// Speaker enrollment for ambient mode (record a voice signature server-side).
-const ENROLL_URL = sameOrigin ? '/enroll' : 'http://127.0.0.1:8790/enroll'
-const ENROLLED_URL = sameOrigin ? '/enrolled' : 'http://127.0.0.1:8790/enrolled'
-// Persona list/create/edit/delete + the TTS voice catalog (for building custom personas).
-const PERSONAS_URL = sameOrigin ? '/personas' : 'http://127.0.0.1:8790/personas'
-const VOICES_URL = sameOrigin ? '/voices' : 'http://127.0.0.1:8790/voices'
-const VOICE_PREVIEW_URL = sameOrigin ? '/voice_preview' : 'http://127.0.0.1:8790/voice_preview'
-// Frequently-used chat commands (server-tracked) for the home-screen pills.
-const COMMANDS_URL = sameOrigin ? '/commands' : 'http://127.0.0.1:8790/commands'
-const _NGROK = sameOrigin ? { 'ngrok-skip-browser-warning': 'true' } : {}
 
-export async function fetchActivity(summary, signal) {
-  const response = await fetch(COMMANDS_URL + '/activity' + (summary ? '?summary=1' : ''), {
-    headers: _NGROK, cache: 'no-store', signal,
-  })
-  if (!response.ok) {
-    const error = new Error(response.status === 401 ? 'Sign in to see your activity.' : 'Couldn’t refresh activity.')
-    error.status = response.status
-    throw error
-  }
-  return (await response.json()).items
-}
-
-// One short take is enough: the ECAPA speaker model is robust to far-field, and the gate
-// ADAPTS online (each accepted utterance folds into your profile), so accuracy climbs with
-// use instead of demanding lots of up-front recording. (Multi-take stays supported — bump
-// ENROLL_TAKES if you want a stronger initial profile.)
-const ENROLL_TAKES = 1
-const ENROLL_TAKE_SECONDS = 6
+const idle = { state: '', text: 'Disconnected' }
 
 export function useRoom() {
-  const [connected, setConnected] = useState(false)
+  const [phase, setPhase] = useState('idle')
   const [agentState, setAgentState] = useState('')
-  const [sending, setSending] = useState(false)
-  const [availability, setAvailability] = useState('checking')
-  const [connecting, setConnecting] = useState(false)
-  const [status, setStatus] = useState({ state: '', text: 'Disconnected' })
-  const [messages, setMessages] = useState([])   // {id, isAgent, text, final}
-  const [mics, setMics] = useState([])            // {id, label}
-  const [selectedMic, setSelectedMic] = useState('')
+  const [status, setStatus] = useState(idle)
   const [muted, setMuted] = useState(false)
-  const [persona, setPersona] = useState(() => localStorage.getItem('persona') || 'kronik')
-  const personaRef = useRef('kronik')
-  useEffect(() => { personaRef.current = persona }, [persona])
-  const [personaList, setPersonaList] = useState([])  // [{key,label,voice,personality,greeting,builtin}]
-  const [voices, setVoices] = useState([])            // catalog voice names for the create form
-  const [cmdPills, setCmdPills] = useState([])        // frequent commands for the home screen
-  const [previewingVoice, setPreviewingVoice] = useState('')  // voice currently being previewed
-  const previewAudioRef = useRef(null)
-  const [ambient, setAmbient] = useState(() =>       // always-listen, respond only when addressed; persisted
-    localStorage.getItem('ambient') === '1')
-  const ambientRef = useRef(false)
-  useEffect(() => { ambientRef.current = ambient }, [ambient])
-  const [enrolled, setEnrolled] = useState([])       // enrolled speaker names (ambient voice gate)
-  const [enrolling, setEnrolling] = useState(false)  // true while the multi-take enroll flow runs
-  const [enrollLabel, setEnrollLabel] = useState('') // live status shown on the enroll button
+  const [mics, setMics] = useState([])
+  const [selectedMic, setSelectedMic] = useState('')
+  const [micError, setMicError] = useState('')
+  const current = useRef(null)
+  const audioContext = useRef(null)
+  const analysersRef = useRef({ you: null, agent: null })
+  const profiles = useProfiles(selectedMic)
+  const { transcribe, ...chat } = useConversation(profiles.persona)
+  const home = useHome()
 
-  const roomRef = useRef(null)
-  const audioElements = useRef(new Map())
-  const wakeLockRef = useRef(null)
-  const audioCtxRef = useRef(null)
-  const localIdentityRef = useRef(null)
-  const analysersRef = useRef({ you: null, agent: null })   // read imperatively by the waveform
-  const selectedMicRef = useRef('')
-  useEffect(() => { selectedMicRef.current = selectedMic }, [selectedMic])
-  const messagesRef = useRef([])
-  useEffect(() => { messagesRef.current = messages }, [messages])
-
-  /* ---------- screen wake lock ----------
-     iOS auto-lock (~30s) suspends Safari's mic capture while the WebRTC track stays
-     "published" — the agent hears silence and the call looks dead (observed live
-     2026-07-10: sessions died ~30-60s in, revived on reload). Hold a screen wake lock
-     for the duration of the call; re-acquire on tab return (locks auto-release when
-     the page is hidden). */
-  const acquireWakeLock = useCallback(async () => {
-    try {
-      if ('wakeLock' in navigator) {
-        wakeLockRef.current = await navigator.wakeLock.request('screen')
+  // A joining call can be canceled at any point, even while the system
+  // microphone prompt is open. No completion from an old call owns a new one.
+  const disconnect = useCallback(() => {
+    const call = current.current
+    current.current = null
+    call?.controller.abort()
+    call?.wakeLock?.release().catch(() => {})
+    if (call) {
+      for (const [track, el] of call.audio) {
+        track.detach(el)
+        el.remove()
       }
-    } catch (e) { /* unsupported / low battery — degrade gracefully */ }
-  }, [])
-  const releaseWakeLock = useCallback(() => {
-    try { wakeLockRef.current?.release() } catch (e) {}
-    wakeLockRef.current = null
-  }, [])
-
-  const ensureAudioCtx = () => {
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)()
+      call.room?.disconnect().catch(() => {})
     }
-    return audioCtxRef.current
-  }
-  const makeAnalyser = (mediaStreamTrack) => {
-    const ctx = ensureAudioCtx()
-    const src = ctx.createMediaStreamSource(new MediaStream([mediaStreamTrack]))
-    const an = ctx.createAnalyser()
-    an.fftSize = 1024
-    an.smoothingTimeConstant = 0.8
-    src.connect(an)
-    return an
-  }
-
-  /* ---------- microphones ---------- */
-  const populateMics = useCallback(async () => {
-    let devices = []
-    try { devices = await navigator.mediaDevices.enumerateDevices() } catch (e) { return }
-    const found = devices
-      .filter(d => d.kind === 'audioinput')
-      .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` }))
-    setMics(found)
-    setSelectedMic(prev => prev || (found[0]?.id || ''))
-  }, [])
-
-  const changeMic = useCallback(async (deviceId) => {
-    setSelectedMic(deviceId)
-    const room = roomRef.current
-    if (room) {
-      try { await room.switchActiveDevice('audioinput', deviceId) }
-      catch (e) { console.warn('switch mic failed', e) }
-    }
-  }, [])
-
-  /* ---------- transcripts ---------- */
-  const onTranscription = useCallback((segments, participant) => {
-    const identity = participant?.identity || ''
-    const isAgent = !!(identity && localIdentityRef.current && identity !== localIdentityRef.current)
-    setMessages(prev => {
-      const next = [...prev]
-      for (const segment of segments) {
-        const index = next.findIndex(message => message.id === segment.id)
-        const message = {
-          id: segment.id,
-          isAgent,
-          text: segment.text || '',
-          final: segment.final,
-        }
-        if (index === -1) next.push(message)
-        else next[index] = message
-      }
-      return next
-    })
-  }, [])
-
-  /* ---------- connect / disconnect ---------- */
-  const teardown = useCallback(() => {
-    releaseWakeLock()
-    setConnected(false)
+    analysersRef.current = { you:null, agent:null }
+    setPhase('idle')
     setAgentState('')
-    setConnecting(false)
     setMuted(false)
-    analysersRef.current = { you: null, agent: null }
-    for (const [track, el] of audioElements.current) {
-      track.detach(el)
-      el.remove()
-    }
-    audioElements.current.clear()
-    if (roomRef.current) { try { roomRef.current.disconnect() } catch (e) {} roomRef.current = null }
-    setStatus({ state: '', text: 'Disconnected' })
-  }, [releaseWakeLock])
+    setStatus(idle)
+  }, [])
 
-  const connect = useCallback(async () => {
-    setConnecting(true)
-    setStatus({ state: 'connecting', text: 'Connecting…' })
+  // Keep Safari from suspending microphone capture on auto-lock. Visibility
+  // changes can release the lock before LiveKit ever sees a disconnect.
+  const acquireWakeLock = useCallback(async () => {
+    const call = current.current
+    if (!call?.room || !navigator.wakeLock || document.hidden || call.wakeLock?.released === false) return
     try {
-      // Ask for mic permission the instant Connect is tapped — do it FIRST, while the
-      // click's user-gesture is still active, so the OS prompt shows immediately (not after
-      // the room negotiation). Drop this probe track; LiveKit acquires the real one below.
+      const lock = await navigator.wakeLock.request('screen')
+      if (current.current !== call || call.wakeLock?.released === false) await lock.release()
+      else call.wakeLock = lock
+    } catch { /* optional on battery saver and older browsers */ }
+  }, [])
+
+  function meter(track) {
+    try {
+      const ctx = audioContext.current
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 1024
+      ctx.createMediaStreamSource(new MediaStream([track.mediaStreamTrack])).connect(analyser)
+      return analyser
+    } catch { return null }
+  }
+
+  const populateMics = useCallback(async () => {
+    try {
+      // Enumerating doesn't request permission. Labels arrive on first call.
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const found = devices.filter(d => d.kind === 'audioinput')
+        .map((d, i) => ({ id:d.deviceId, label:d.label || (d.deviceId ? 'Microphone ' + (i+1) : 'Default microphone') }))
+      setMics(found)
+      setSelectedMic(prev => found.some(d => d.id === prev) ? prev : (found[0]?.id || ''))
+    } catch { /* no media API in insecure contexts */ }
+  }, [])
+
+  async function changeMic(id) {
+    setMicError('')
+    const call = current.current
+    if (call?.room) {
       try {
-        const probe = await navigator.mediaDevices.getUserMedia({ audio: true })
-        probe.getTracks().forEach((t) => t.stop())
-      } catch (e) {
-        setStatus({ state: 'error', text: 'Microphone access is needed for voice — enable it and try again.' })
-        setConnecting(false)
+        const switched = await call.room.switchActiveDevice('audioinput', id)
+        if (switched === false) throw new Error()
+        if (call !== current.current) return
+        analysersRef.current.you = meter(call.microphone()?.audioTrack)
+      } catch {
+        setMicError('Couldn’t switch microphones. Check that the device is connected.')
         return
       }
+    }
+    setSelectedMic(id)
+  }
 
-      const ctx = ensureAudioCtx()
-      if (ctx.state === 'suspended') await ctx.resume()
-
+  async function connect() {
+    if (current.current) return
+    const call = { controller:new AbortController(), audio:new Map() }
+    current.current = call
+    const { signal } = call.controller
+    const { ambient, persona } = profiles
+    setPhase('connecting')
+    setMicError('')
+    setStatus(idle)
+    let ready = false
+    try {
+      // Request permission on the tap itself. Stop the short probe even
+      // when the user canceled before the OS finished prompting.
+      const probe = await navigator.mediaDevices.getUserMedia({ audio:true })
+      probe.getTracks().forEach(t => t.stop())
+      if (signal.aborted) return
+      ready = true
+      try {
+        audioContext.current ??= new (window.AudioContext || window.webkitAudioContext)()
+        if (audioContext.current.state === 'suspended') audioContext.current.resume().catch(() => {})
+      } catch { /* waveform is optional */ }
       const identity = 'user-' + Math.random().toString(36).slice(2, 9)
-      localIdentityRef.current = identity
-      // ?room= URL override kept as a hidden dev hook (e.g. ?room=moshi to talk to an
-      // experimental agent in another room); default is the normal Kronik room.
-      const roomName = new URLSearchParams(location.search).get('room') || 'voice'
+      const params = new URLSearchParams({
+        room:new URLSearchParams(location.search).get('room') || 'voice',
+        identity, persona, ambient:ambient ? 'on' : 'off',
+      })
       const [{ Room, RoomEvent, Track }, res] = await Promise.all([
-        import('livekit-client'),
-        fetch(
-          `${TOKEN_URL}?room=${encodeURIComponent(roomName)}&identity=${identity}&persona=${encodeURIComponent(personaRef.current)}` +
-          `&ambient=${ambientRef.current ? 'on' : 'off'}`,
-          { headers: _NGROK },
-        ),
+        import('livekit-client'), request('/token?' + params, {signal}),
       ])
       if (!res.ok) throw new Error('Voice service unavailable')
       const { token, url, iceServers } = await res.json()
-      // Behind a TLS proxy (Caddy/ngrok) reach LiveKit same-origin; direct ws on localhost dev.
+      if (signal.aborted) return
       const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-      const lkUrl = location.protocol === 'https:' ? `wss://${location.host}`
+      const lkUrl = location.protocol === 'https:' ? 'wss://' + location.host
         : loopback ? 'ws://127.0.0.1:7880' : url
-      const connectOpts = (iceServers && iceServers.length) ? { rtcConfig: { iceServers } } : undefined
-
-      const room = new Room({ adaptiveStream: true, dynacast: true })
-      roomRef.current = room
-      // The agent may have joined before this client. Read the initial snapshot
-      // as well as subsequent turns, and ignore events from a previous call.
+      const opts = iceServers?.length ? { rtcConfig: { iceServers } } : undefined
+      const room = new Room({ adaptiveStream:true, dynacast:true })
+      call.room = room
+      call.microphone = () => room.localParticipant.getTrackPublication(Track.Source.Microphone)
+      const on = (event, fn) => room.on(event, (...args) => {
+        if (current.current === call) fn(...args)
+      })
       const syncAgent = () => {
-        if (roomRef.current !== room) return
         const agent = [...room.remoteParticipants.values()].find(p => p.isAgent)
         setAgentState(agent?.attributes['lk.agent.state'] || (agent ? 'listening' : 'initializing'))
       }
-      room.on(RoomEvent.ParticipantAttributesChanged, syncAgent)
-      room.on(RoomEvent.ParticipantConnected, syncAgent)
-      room.on(RoomEvent.ParticipantDisconnected, syncAgent)
-      room.on(RoomEvent.TranscriptionReceived, onTranscription)
-      room.on(RoomEvent.TrackSubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio) {
-          const el = track.attach()
-          el.style.display = 'none'
-          document.body.appendChild(el)
-          audioElements.current.set(track, el)
-          try { analysersRef.current.agent = makeAnalyser(track.mediaStreamTrack) } catch (e) {}
-        }
+      on(RoomEvent.ParticipantAttributesChanged, syncAgent)
+      on(RoomEvent.ParticipantConnected, syncAgent)
+      on(RoomEvent.ParticipantDisconnected, syncAgent)
+      on(RoomEvent.TranscriptionReceived, (segments, participant) => {
+        transcribe(segments, !!participant?.identity && participant.identity !== identity)
       })
-      room.on(RoomEvent.TrackUnsubscribed, track => {
-        const el = audioElements.current.get(track)
-        if (el) {
-          track.detach(el)
-          el.remove()
-          audioElements.current.delete(track)
-        }
+      on(RoomEvent.TrackSubscribed, track => {
+        if (track.kind !== Track.Kind.Audio) return
+        const el = track.attach()
+        el.style.display = 'none'
+        document.body.appendChild(el)
+        call.audio.set(track, el)
+        analysersRef.current.agent = meter(track)
       })
-      room.on(RoomEvent.Disconnected, () => {
-        if (roomRef.current === room) teardown()
+      on(RoomEvent.TrackUnsubscribed, track => {
+        const el = call.audio.get(track)
+        if (!el) return
+        track.detach(el)
+        el.remove()
+        call.audio.delete(track)
+        analysersRef.current.agent = null
+      })
+      on(RoomEvent.Reconnecting, () => setPhase('reconnecting'))
+      on(RoomEvent.Reconnected, () => { syncAgent(); setPhase('connected') })
+      on(RoomEvent.Disconnected, () => {
+        disconnect()
+        setStatus({state:'error', text:'The voice connection ended. You can call again or keep typing.'})
       })
 
-      await room.connect(lkUrl, token, connectOpts)
+      await room.connect(lkUrl, token, opts)
+      if (signal.aborted) return room.disconnect()
       syncAgent()
-
-      const deviceId = selectedMicRef.current && selectedMicRef.current !== 'default'
-        ? selectedMicRef.current : undefined
-      // WebRTC-layer processing at the source (browser built-ins: AEC/AGC). In ambient
-      // mode browser noise suppression is OFF: it gates faint far-field speech to
-      // near-zero, and the server-side DTLN denoiser already covers noise — double
-      // suppression is why across-the-room requests never transcribed.
+      // Ambient mode uses server denoising to preserve distant speech.
       await room.localParticipant.setMicrophoneEnabled(true, {
-        ...(deviceId ? { deviceId } : {}),
-        echoCancellation: true, noiseSuppression: !ambientRef.current, autoGainControl: true,
+        ...(selectedMic && selectedMic !== 'default' ? {deviceId:selectedMic} : {}),
+        echoCancellation:true, noiseSuppression:!ambient, autoGainControl:true,
       })
-      const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
-      if (pub?.audioTrack) {
-        try { analysersRef.current.you = makeAnalyser(pub.audioTrack.mediaStreamTrack) } catch (e) {}
-      }
-
-      await populateMics()
-      setMuted(false)
-      setConnected(true)
-      setConnecting(false)
-      setStatus({ state: 'connected', text: 'Connected' })
-      acquireWakeLock()   // keep the phone screen on so iOS can't suspend the mic
-    } catch (e) {
-      console.error(e)
-      teardown()
-      setStatus({ state: 'error', text: 'Couldn’t connect to voice. Try again or send a message.' })
+      if (signal.aborted) return room.disconnect()
+      analysersRef.current.you = meter(call.microphone()?.audioTrack)
+      populateMics()
+      setPhase('connected')
+      acquireWakeLock()
+    } catch {
+      if (signal.aborted) return
+      disconnect()
+      setStatus({ state:'error', text:ready ? 'Couldn’t connect to voice. Try again or send a message.'
+        : 'Allow microphone access for calls, or use the keyboard to chat.' })
     }
-  }, [onTranscription, populateMics, teardown, acquireWakeLock])
+  }
 
-  // Text chat over HTTP/SSE — no WebRTC/TURN, works standalone (no voice connection).
-  const sendChatMessage = useCallback(async (text) => {
-    const msg = (text || '').trim()
-    if (!msg) return
-    setSending(true)
-    const uid = 'u-' + Date.now() + '-' + Math.random().toString(36).slice(2)
-    const aid = 'a-' + Date.now() + '-' + Math.random().toString(36).slice(2)
-    // history = everything shown so far (voice + text) plus this new message
-    const history = [...messagesRef.current, { isAgent: false, text: msg }]
-      .filter(m => m.text && m.text.trim())
-      .map(m => ({ role: m.isAgent ? 'assistant' : 'user', content: m.text }))
-    setMessages(prev => [...prev,
-      { id: uid, isAgent: false, text: msg, final: true },
-      { id: aid, isAgent: true, text: '', final: false }])
+  async function toggleMute() {
+    const call = current.current
+    const pub = call?.microphone?.()
+    if (!pub || call.muting) return
+    call.muting = true
     try {
-      const res = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ..._NGROK },
-        body: JSON.stringify({ messages: history, persona: personaRef.current }),
-      })
-      if (!res.ok) throw new Error('Chat unavailable')
-      const reader = res.body.getReader()
-      const dec = new TextDecoder()
-      let buf = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += dec.decode(value, { stream: true })
-        const parts = buf.split('\n\n')
-        buf = parts.pop()
-        for (const part of parts) {
-          const line = part.split('\n').find(l => l.startsWith('data:'))
-          if (!line) continue
-          let ev
-          try { ev = JSON.parse(line.slice(5).trim()) } catch { continue }
-          if (ev.type === 'tool') {
-            const activity = ({
-              lights_status: 'Checking lights', control_lights: 'Adjusting lights',
-              feed_cat: 'Contacting feeder', cat_feeder_status: 'Checking feeder',
-            })[ev.name] || 'Working'
-            setMessages(prev => prev.map(m => m.id === aid ? { ...m, activity } : m))
-          } else if (ev.type === 'delta') {
-            setMessages(prev => prev.map(m => (m.id === aid ? { ...m, text: m.text + ev.text } : m)))
-          } else if (ev.type === 'error') {
-            setMessages(prev => prev.map(m => (m.id === aid
-              ? { ...m, text: m.text || 'Something went wrong.', final: true } : m)))
-          }
-        }
-      }
-      setMessages(prev => prev.map(m => (m.id === aid ? { ...m, text: m.text || "No reply received. Please try again.", final: true } : m)))
-    } catch (e) {
-      console.warn('chat failed', e)
-      setMessages(prev => prev.map(m => (m.id === aid
-        ? { ...m, text: m.text || "Couldn't reach the chat server.", final: true } : m)))
-    } finally { setSending(false) }
-  }, [])
+      if (muted) await pub.unmute()
+      else await pub.mute()
+      if (current.current === call) { setMuted(!muted); setStatus(idle) }
+    } catch {
+      if (current.current === call) setStatus({state:'error', text: muted
+        ? 'Couldn’t unmute your microphone.' : 'Mute failed. Your microphone may still be on.'})
+    } finally { call.muting = false }
+  }
 
-  const toggleMute = useCallback(async () => {
-    const room = roomRef.current
-    if (!room) return
-    const { Track } = await import('livekit-client')
-    const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone)
-    if (!pub) return
-    const next = !muted
-    try {
-      if (next) await pub.mute(); else await pub.unmute()   // stops/resumes sending mic audio
-      setMuted(next)
-    } catch (e) { console.warn('mute toggle failed', e) }
-  }, [muted])
-
-  /* ---------- speaker enrollment (ambient voice gate) ---------- */
-  const fetchEnrolled = useCallback(async () => {
-    try {
-      const r = await fetch(ENROLLED_URL, { headers: _NGROK })
-      const d = await r.json()
-      setEnrolled(d.speakers || [])
-    } catch (e) { /* server may be offline */ }
-  }, [])
-
-  const enrollVoice = useCallback(async (name) => {
-    const nm = (name || '').trim()
-    if (!nm || enrolling) return
-    let stream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) }
-    catch (e) { alert('Microphone permission is needed to enroll a voice.'); return }
-    setEnrolling(true)
-    let speakers = null
-    try {
-      for (let take = 1; take <= ENROLL_TAKES; take++) {
-        const rec = new MediaRecorder(stream)
-        const chunks = []
-        rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
-        const stopped = new Promise((res) => { rec.onstop = res })
-        rec.start()
-        const takeTag = ENROLL_TAKES > 1 ? `Take ${take}/${ENROLL_TAKES} · ` : 'Recording · '
-        for (let s = ENROLL_TAKE_SECONDS; s > 0; s--) {
-          setEnrollLabel(`${takeTag}${s}s — keep talking`)
-          await new Promise((r) => setTimeout(r, 1000))
-        }
-        rec.stop(); await stopped
-        setEnrollLabel(ENROLL_TAKES > 1 ? `Saving take ${take}/${ENROLL_TAKES}…` : 'Saving…')
-        const r = await fetch(`${ENROLL_URL}?name=${encodeURIComponent(nm)}`, {
-          method: 'POST', body: new Blob(chunks, { type: 'audio/webm' }),
-          headers: { 'Content-Type': 'application/octet-stream', ..._NGROK },
-        })
-        const d = await r.json()
-        if (d.error) { alert('Enroll failed: ' + d.error); break }
-        speakers = d.speakers || speakers
-        if (take < ENROLL_TAKES) {
-          setEnrollLabel('Nice — pause a beat, then keep talking')
-          await new Promise((r) => setTimeout(r, 900))   // brief gap => natural variation across takes
-        }
-      }
-      if (speakers) setEnrolled(speakers)
-    } catch (e) {
-      alert('Enroll failed — is the server reachable?')
-    } finally {
-      stream.getTracks().forEach((t) => t.stop())
-      setEnrolling(false)
-      setEnrollLabel('')
-    }
-  }, [enrolling])
-
-  const deleteSpeaker = useCallback(async (name) => {
-    try {
-      const r = await fetch(`${ENROLL_URL}?name=${encodeURIComponent(name)}`, {
-        method: 'DELETE', headers: _NGROK })
-      const d = await r.json()
-      setEnrolled(d.speakers || [])
-    } catch (e) { /* ignore */ }
-  }, [])
-
-  /* persist persona + ambient selection across sessions */
-  useEffect(() => { localStorage.setItem('persona', persona) }, [persona])
-  useEffect(() => { localStorage.setItem('ambient', ambient ? '1' : '0') }, [ambient])
-
-  /* ---------- personas (built-in + user-created) ---------- */
-  const fetchPersonas = useCallback(async () => {
-    try {
-      const d = await fetch(PERSONAS_URL, { headers: _NGROK }).then((r) => r.json())
-      const list = d.personas || []
-      setPersonaList(list)
-      // if our selected persona was deleted elsewhere, fall back to the default
-      if (list.length && !list.some((p) => p.key === personaRef.current)) setPersona('kronik')
-    } catch (e) { /* ignore */ }
-  }, [])
-
-  const fetchVoices = useCallback(async () => {
-    try {
-      const d = await fetch(VOICES_URL, { headers: _NGROK }).then((r) => r.json())
-      setVoices(d.voices || [])
-    } catch (e) { /* ignore */ }
-  }, [])
-
-  const fetchCommands = useCallback(async () => {
-    try {
-      const response = await fetch(COMMANDS_URL, { headers: _NGROK, signal: AbortSignal.timeout(10000) })
-      if (response.status === 401) return setAvailability('signed out')
-      if (!response.ok) throw new Error('Unavailable')
-      const d = await response.json()
-      setAvailability('online')
-      setCmdPills(Array.isArray(d.commands) ? d.commands : [])
-    } catch { setAvailability('offline') }
-  }, [])
-
-  const savePersona = useCallback(async ({ key, label, personality, voice, greeting }) => {
-    const res = await fetch(PERSONAS_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ..._NGROK },
-      body: JSON.stringify({ key, label, personality, voice, greeting }),
-    })
-    const d = await res.json()
-    if (!res.ok) throw new Error(d.error || 'Could not save persona')
-    await fetchPersonas()
-    return d.persona   // {key, label, ...}
-  }, [fetchPersonas])
-
-  const deletePersona = useCallback(async (key) => {
-    try {
-      await fetch(`${PERSONAS_URL}?key=${encodeURIComponent(key)}`, { method: 'DELETE', headers: _NGROK })
-    } catch (e) { /* ignore */ }
-    if (personaRef.current === key) setPersona('kronik')
-    await fetchPersonas()
-  }, [fetchPersonas])
-
-  const previewVoice = useCallback(async (voice) => {
-    if (!voice) return
-    try { previewAudioRef.current?.pause() } catch (e) { /* */ }
-    setPreviewingVoice(voice)
-    try {
-      // fetch as a blob (so the ngrok-skip header applies) then play it
-      const res = await fetch(`${VOICE_PREVIEW_URL}?voice=${encodeURIComponent(voice)}`, { headers: _NGROK })
-      if (!res.ok) throw new Error('preview failed')
-      const url = URL.createObjectURL(await res.blob())
-      const audio = new Audio(url)
-      previewAudioRef.current = audio
-      const done = () => { setPreviewingVoice(''); URL.revokeObjectURL(url) }
-      audio.onended = done
-      audio.onerror = done
-      await audio.play()
-    } catch (e) { setPreviewingVoice('') }
-  }, [])
-
-  /* ---------- init ---------- */
   useEffect(() => {
-    // NOTE: do NOT request mic permission here — that would prompt on page load. We only
-    // enumerate devices (no prompt; labels stay blank until permission is granted at connect).
     populateMics()
-    fetchEnrolled()
-    fetchPersonas()
-    fetchVoices()
-    fetchCommands()
-    const refresh = () => {
-      if (document.visibilityState === 'visible') fetchCommands()
-    }
-    const timer = setInterval(refresh, 60000)
-    window.addEventListener('online', refresh)
-    const offline = () => setAvailability('offline')
-    window.addEventListener('offline', offline)
-    const onDeviceChange = () => populateMics()
-    navigator.mediaDevices?.addEventListener('devicechange', onDeviceChange)
-    // wake locks auto-release when the tab is hidden; re-acquire when the user
-    // comes back if the call is still up
-    const onVis = () => {
-      refresh()
-      if (document.visibilityState === 'visible' && roomRef.current) acquireWakeLock()
-    }
-    document.addEventListener('visibilitychange', onVis)
+    navigator.mediaDevices?.addEventListener('devicechange', populateMics)
+    document.addEventListener('visibilitychange', acquireWakeLock)
+    window.addEventListener('pagehide', disconnect)
     return () => {
-      clearInterval(timer)
-      window.removeEventListener('online', refresh)
-      window.removeEventListener('offline', offline)
-      navigator.mediaDevices?.removeEventListener('devicechange', onDeviceChange)
-      document.removeEventListener('visibilitychange', onVis)
+      navigator.mediaDevices?.removeEventListener('devicechange', populateMics)
+      document.removeEventListener('visibilitychange', acquireWakeLock)
+      window.removeEventListener('pagehide', disconnect)
+      disconnect()
+      audioContext.current?.close().catch(() => {})
     }
-  }, [populateMics, acquireWakeLock, fetchPersonas, fetchVoices, fetchCommands])
+  }, [populateMics, acquireWakeLock, disconnect])
 
   return {
-    connected, connecting, agentState, status, messages, mics, selectedMic, muted, analysersRef,
-    persona, setPersona, personaList, voices, savePersona, deletePersona,
-    previewVoice, previewingVoice,
-    ambient, setAmbient,
-    enrolled, enrolling, enrollLabel, enrollVoice, deleteSpeaker,
-    connect, disconnect: teardown, toggleMute, changeMic, sendChatMessage,
-    cmdPills, sending, availability,
-    clearChat: () => setMessages([]),
-    dismissError: () => {
-      if (status.state === 'error') setStatus({ state: '', text: 'Disconnected' })
-    },
+    ...profiles, ...chat, ...home,
+    connected:phase === 'connected' || phase === 'reconnecting',
+    connecting:phase === 'connecting', reconnecting:phase === 'reconnecting',
+    connect, disconnect, cancelConnect:disconnect, toggleMute, changeMic,
+    agentState, status, mics, selectedMic, micError, muted, analysersRef,
+    dismissError: () => setStatus(idle),
   }
 }

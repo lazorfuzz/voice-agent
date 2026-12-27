@@ -331,7 +331,13 @@ class TokenHandler(BaseHTTPRequestHandler):
             if not self._remote_ok(parse_qs(parsed.query)):
                 return self._send_response(401, {"error": "unauthorized"})
             import commands_freq
-            return self._send_response(200, {"commands": commands_freq.top(8)})
+            import config
+            allowed = config.enabled_tool_names()
+            commands = [item for item in commands_freq.top(8) if allowed.issuperset(item["tools"])]
+            return self._send_response(200, {
+                "commands": commands,
+                "homeActions": [name for name in ("wiz", "petlibro", "nest") if config.is_enabled(name)],
+            }, private=True)
 
         if parsed.path == "/voices":
             return self._send_response(200, {"voices": personas.CATALOG_VOICES})

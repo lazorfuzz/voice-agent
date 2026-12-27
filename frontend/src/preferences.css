@@ -1,0 +1,46 @@
+.preferences,.prefField,.panel .enrollForm,.personaEditor fieldset,.personaEditor label,.enrollForm label {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:7px
+}
+.preferences{gap:17px}
+.preferences .fieldTop,.personaEditor .voiceSample{gap:8px}
+.preferences .fieldTop>.linkBtn {margin:-6px 0}
+.preferences .linkBtn,.personaEditor .linkBtn{min-height:36px}
+.prefField,.prefField .formErr,.ambientPreference .rowText{min-width:0;overflow-wrap:anywhere}
+.prefField .rowText{text-align:left}
+.prefField .formInput,.personaEditor :is(.formInput,.formArea,.fieldSelect){font-size:16px;font-weight:400}
+.prefField .fieldSelect,.personaEditor .formInput,.personaEditor .formArea{
+  background:#ffffff0c;border-color:#ffffff23;border-radius:13px
+}
+.prefField .fieldSelect :is(optgroup,option){background:var(--paper)}
+.ambientPreference>.fieldTop{width:100%;text-align:left;min-height:44px}
+.ambientPreference .toggle{display:flex;align-items:center;background:#55555d}
+.ambientPreference .toggle.on{background:#378167}
+.ambientPreference .toggle span{display:block}
+.prefLinks{border-radius:18px;background:#ffffff08;border:1px solid #ffffff14;overflow:hidden}
+.prefLinks .sheetAction{
+  border:0;border-radius:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  gap:12px;text-align:left;padding:0 14px;margin:0;min-height:47px
+}
+.prefLinks .sheetAction:focus-visible{outline-offset:-3px}
+.prefLinks .sheetAction+.sheetAction{border-top:1px solid #ffffff13}
+.prefLinks .sheetAction svg{width:18px;color:var(--accent)}
+.prefLinks .sheetAction svg:last-child{width:16px;color:var(--muted)}
+.preferences>.primary{font-size:15px;min-height:47px}
+.panel .preferences .logout{margin:-12px 0 -8px}
+.panel .personaEditor,.panel .enrollForm{margin:0;text-align:left}
+.personaEditor fieldset{padding:0;margin:0;min-width:0;border:0;gap:16px}
+.personaEditor legend{padding:0;margin-bottom:14px;font-size:18px;font-weight:650}
+.personaEditor label,.enrollForm label{font-size:14px;font-weight:600}
+.personaEditor small{color:var(--muted);margin-left:5px;font-weight:400;font-size:13px}
+.personaEditor .fieldSelect{text-transform:capitalize}
+.voiceSample,.prefActions{display:flex;align-items:center;gap:14px}
+.voiceSample .previewBtn{min-width:82px;min-height:44px}
+.prefActions .primary{min-height:44px;flex:1;font-size:15px;padding:0 12px}
+.prefActions .primary svg{width:17px}
+.confirmRemoval{padding:12px 15px 6px;border-radius:14px;background:#ff938910;font-size:14px}
+.confirmRemoval .prefActions{justify-content:space-between;flex-wrap:wrap}
+.speakers{margin-top:14px;padding:12px 14px;background:#ffffff08;border-radius:14px}
+.speakers .chip{min-height:36px;max-width:100%;padding-right:10px;text-align:left;overflow-wrap:anywhere}
+.speakers .chip svg{width:15px}
+.speakers .prefActions{flex-wrap:wrap;gap:8px}
+.speakers .prefActions .primary{white-space:nowrap}

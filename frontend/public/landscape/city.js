@@ -1,5 +1,5 @@
-// Both sign-in and the app load this before painting the window. Keep the
-// choice independent of React renders, the microphone and clock updates.
+// Set the scene before first paint on both sign-in and home. Shuffle is the
+// default. A pinned city is local to this browser, never a household setting.
 ;(() => {
   const cities = {
     sf: 'San Francisco', tokyo: 'Tokyo', osaka: 'Osaka', hongkong: 'Hong Kong',
@@ -8,33 +8,59 @@
   }
   const ids = Object.keys(cities)
   const key = 'kronik.skyline'
-  let history = []
-  let carry, last
+  const pin = key + '.pin'
+  let seen = [], carry, city, pinned
   try {
     const saved = JSON.parse(sessionStorage.getItem(key))
-    if (Array.isArray(saved?.seen)) history = ids.filter(id => saved.seen.includes(id))
+    if (Array.isArray(saved?.seen)) seen = ids.filter(id => saved.seen.includes(id))
     if (ids.includes(saved?.carry)) carry = saved.carry
-    last = saved?.last
-  } catch { /* Storage can be blocked in private browsing. */ }
-
-  // Draw without replacement. The first draw of a new round also avoids
-  // the last city of the previous one.
-  const remaining = ids.filter(id => !history.includes(id))
-  const choices = remaining.length ? remaining : ids.filter(id => id !== last)
-  const city = carry || choices[Math.floor(Math.random() * choices.length)]
-  if (!carry) history = remaining.length ? [...history, city] : [city]
+    city = saved?.last
+  } catch {}
+  try { pinned = localStorage.getItem(pin) } catch {}
 
   function save(next) {
-    try { sessionStorage.setItem(key, JSON.stringify({ seen: history, last: city, carry: next })) } catch {}
+    try { sessionStorage.setItem(key, JSON.stringify({ seen, last: city, carry: next })) } catch {}
   }
-  save()
+
+  function show(id) {
+    city = id
+    const root = document.documentElement
+    root.dataset.city = cities[id]
+    for (const time of ['night', 'gold', 'day']) {
+      root.style.setProperty('--city-' + time, 'url(/landscape/cities/' + id + '-' + time + '.webp)')
+    }
+    save()
+  }
+
+  function shuffle() {
+    if (seen.length === ids.length) seen = []
+    let choices = ids.filter(id => !seen.includes(id) && id !== city)
+    if (!choices.length) choices = ids.filter(id => id !== city)
+    const next = choices[Math.floor(Math.random() * choices.length)]
+    seen.push(next)
+    show(next)
+  }
+
+  if (ids.includes(pinned)) show(pinned)
+  else if (carry) show(carry)
+  else shuffle()
   document.addEventListener('submit', event => {
     if (event.target.matches('form[action="/auth/login"]')) save(city)
   })
 
-  const root = document.documentElement
-  root.dataset.city = cities[city]
-  for (const time of ['night', 'gold', 'day']) {
-    root.style.setProperty('--city-' + time, 'url(/landscape/cities/' + city + '-' + time + '.webp)')
+  globalThis.kronikSkyline = {
+    cities,
+    get current() { return city },
+    get pinned() { return pinned === city },
+    select(id) {
+      if (id && !ids.includes(id)) return
+      pinned = id
+      try {
+        if (id) localStorage.setItem(pin, id)
+        else localStorage.removeItem(pin)
+      } catch {}
+      if (id) { seen = [id]; show(id) }
+      else shuffle()
+    },
   }
 })()

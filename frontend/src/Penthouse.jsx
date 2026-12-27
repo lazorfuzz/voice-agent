@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { skyAt } from './sky.js'
+import { skyAt } from '../public/landscape/sky.js'
 
 export function useSky() {
   const [sky, setSky] = useState(() => skyAt(new Date()))

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowDown, ArrowLeft, Building2, LoaderCircle,
   ArrowUp, Cat, CirclePlus, AudioLines, Keyboard, Maximize2, Minimize2, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
   SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight, Blocks,
 } from 'lucide-react'
@@ -9,16 +10,24 @@ import Presence from './Presence.jsx'
 import Integrations from './Integrations.jsx'
 import Preferences from './Preferences.jsx'
 import Activity from './Activity.jsx'
+import RichText from './RichText.jsx'
 import { Penthouse, useSky } from './Penthouse.jsx'
 
-function Dialog({ title, close, children }) {
+function Dialog({ title, previous, back, close, children }) {
   const ref = useRef(null)
   useEffect(() => { ref.current.showModal() }, [])
+  useEffect(() => {
+    ref.current.scrollTop = 0
+    ref.current.querySelector('.panelTitle button').focus({preventScroll:true})
+  }, [title])
   return (
     <dialog ref={ref} onClose={close} aria-label={title}
+      onCancel={e => { if (previous) { e.preventDefault(); back() } }}
       onClick={e => { if (e.target === ref.current) ref.current.close() }}>
       <section className="panel">
         <div className="panelTitle">
+          {previous && <button className="circle" onClick={back}
+            aria-label={'Back to ' + previous} title={'Back to ' + previous}><ArrowLeft /></button>}
           <h2>{title}</h2>
           <button className="circle" onClick={() => ref.current.close()} aria-label="Close"><X /></button>
         </div>
@@ -54,24 +63,57 @@ function commandList(commands) {
   return [...items.values()]
 }
 
-function Transcript({ messages, who, compact }) {
+function Transcript({ messages, who }) {
   const scroll = useRef(null)
-  const follow = useRef(true)
-  useEffect(() => {
+  const [following, setFollowing] = useState(true)
+  const latest = () => {
     const el = scroll.current
-    if (follow.current || !messages.at(-1)?.isAgent) el.scrollTop = el.scrollHeight
-  }, [messages, compact])
-  return (
-    <main ref={scroll} className="thread" aria-label="Conversation" role="log"
-      onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64 }}>
+    if (el) el.scrollTop = el.scrollHeight
+  }
+  // Follow new turns and keyboard resizes, without pulling a reader back
+  // to the bottom while a long response is still streaming.
+  const request = messages.findLast(m => !m.isAgent)?.id
+  useLayoutEffect(() => { setFollowing(true) }, [request])
+  useLayoutEffect(() => { if (following) latest() }, [messages, following])
+  useEffect(() => {
+    if (!following) return
+    const observer = new ResizeObserver(latest)
+    observer.observe(scroll.current)
+    return () => observer.disconnect()
+  }, [following])
+  return <>
+    <main ref={scroll} className="thread" aria-label="Conversation" role="log" tabIndex={0}
+      onScroll={({ currentTarget: el }) => setFollowing(el.scrollHeight - el.clientHeight - el.scrollTop < 52)}>
       {messages.map((m, i) => (
         <div key={m.id} className={m.isAgent ? 'reply' : 'request'}>
           {m.isAgent && !messages[i - 1]?.isAgent && <strong>{who}</strong>}
-          <p>{m.text || (!m.final && <span className="waiting">{m.activity || 'Thinking'}…</span>)}</p>
+          {m.text ? <p>{m.isAgent && m.final ? <RichText text={m.text} /> : m.text}</p> : !m.final && !m.error && <p className="waiting">{m.activity || 'Thinking'}…</p>}
+          {m.error && <p className="chatError" role="alert">{m.error}</p>}
         </div>
       ))}
     </main>
-  )
+    {!following && <div className="jump"><button className="circle" onClick={() => setFollowing(true)}
+      title="Jump to latest" aria-label="Jump to latest"><ArrowDown /></button></div>}
+  </>
+}
+
+function Draft({ value, onChange, who, typing, hide }) {
+  const field = useRef(null)
+  useLayoutEffect(() => {
+    const el = field.current
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 'px'
+  }, [value])
+  return <textarea ref={field} rows={1} aria-label="Message" placeholder={`Message ${who}…`}
+    value={value} autoComplete="off" autoFocus={typing} enterKeyHint="send"
+    onChange={e => onChange(e.target.value)} onKeyDown={e => {
+      if (e.nativeEvent.isComposing) return
+      if (e.key === 'Escape') { e.target.blur(); hide() }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        e.currentTarget.form.requestSubmit()
+      }
+    }} />
 }
 
 export default function App() {
@@ -80,23 +122,25 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [typing, setTyping] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [panel, setPanel] = useState(location.hash === '#finish-link' ? 'Integrations' : '')
+  const [panels, setPanels] = useState(location.hash === '#finish-link' ? ['Integrations'] : [])
+  const panel = panels.at(-1)
+  const open = title => setPanels(stack => [...stack, title])
+  const close = () => setPanels([])
   const [camera, setCamera] = useState(null)
-  const cameras = () => setPanel('Cameras')
+  const cameras = () => open('Cameras')
   const who = r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
   const commands = commandList(r.cmdPills)
   const chat = r.messages.length > 0
   const compact = chat && r.connected && !expanded
   const composing = typing || (chat && !compact)
-  const listening = r.connected && !r.muted && r.agentState === 'listening'
-  const callStatus = r.muted ? 'Muted' : listening ? (r.ambient ? 'Ambient mode' : 'Listening')
+  const listening = r.connected && !r.reconnecting && !r.muted && r.agentState === 'listening'
+  const callStatus = r.reconnecting ? 'Reconnecting…' : r.muted ? 'Muted' : listening ? (r.ambient ? 'Ambient mode' : 'Listening')
     : ({ speaking:'Speaking', thinking:'Thinking', initializing:'Getting ready', idle:'Ready' })[r.agentState] || 'Connected'
   const error = r.status.state === 'error' ? r.status.text : ''
-  const close = () => setPanel('')
   const send = text => {
     if (!text.trim() || r.sending) return
     r.sendChatMessage(text.trim())
-    setDraft('')
+    if (text === draft) setDraft('')
     setTyping(false)
     close()
   }
@@ -105,6 +149,11 @@ export default function App() {
     setTyping(false)
     r.connect()
   }
+  const actions = [
+    { id:'wiz', label:'Lights off', Icon:Lightbulb, run:() => send('Turn off all the lights') },
+    { id:'petlibro', label:'Feed cat', Icon:Cat, run:() => open('Feed cat') },
+    { id:'nest', label:'Set temp', Icon:Thermometer, run:() => open('Set temp') },
+  ].filter(action => r.homeActions?.includes(action.id))
   const keyboard = (
     <button className="keyboard" aria-label="Type a message" title="Type a message"
       onClick={() => setTyping(true)}><Keyboard /></button>
@@ -127,20 +176,21 @@ export default function App() {
               {compact ? <Maximize2 /> : <Minimize2 />}
             </button> :
             <button className="circle" disabled={r.sending || r.connecting} aria-label="New chat" title="New chat"
-              onClick={() => setPanel('New chat')}><SquarePen /></button>
+              onClick={() => open('New chat')}><SquarePen /></button>
           )}
           <button className="circle" aria-label="Cameras" title="Cameras" onClick={cameras}><Video /></button>
           <Activity />
-          <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><SlidersHorizontal /></button>
+          <button className="circle" aria-label="Settings" title="Settings" onClick={() => open('Settings')}><SlidersHorizontal /></button>
         </div>
       </header>
 
       {camera && <Viewer key={camera.id} camera={camera} choose={cameras} stop={() => setCamera(null)} />}
 
-      {chat ? <Transcript messages={r.messages} who={who} compact={compact} /> : (
+      {chat ? <Transcript messages={r.messages} who={who} /> : (
         <main className="welcome">
+          <div className="skyline"><Building2 />{document.documentElement.dataset.city}</div>
           <h1>Good {sky.greeting},<br /><em>Leon.</em></h1>
-          {(who !== 'Kronik' || r.ambient) && <button className="personaNote" onClick={() => setPanel('Settings')}>
+          {(who !== 'Kronik' || r.ambient) && <button className="personaNote" onClick={() => open('Settings')}>
             {r.ambient ? 'Say “Hey ' + who + '” during calls' : 'Talking with ' + who}
           </button>}
         </main>
@@ -150,20 +200,23 @@ export default function App() {
         {error && <div role="alert" className="notice">{error}
           <button className="circle" aria-label="Dismiss" onClick={r.dismissError}><X /></button>
         </div>}
-        {!chat && !r.connected && !composing && <>
-          <nav className="shortcuts" aria-label="Quick actions">
-            <button onClick={() => send('Turn off all the lights')}><Lightbulb />Lights off</button>
-            <button onClick={() => setPanel('Feed cat')}><Cat />Feed cat</button>
-            <button onClick={() => setPanel('Set temp')}><Thermometer />Set temp</button>
-          </nav>
+        {r.connecting && <div className="callBar connecting">
+          <LoaderCircle /><span role="status">Connecting…</span>
+          <button className="linkBtn" onClick={r.cancelConnect}>Cancel</button>
+        </div>}
+        {!chat && !r.connected && !r.connecting && !composing && <>
+          {!!actions.length && <nav className="shortcuts" aria-label="Quick actions">
+            {actions.map(({id, label, Icon, run}) =>
+              <button key={id} className={id} onClick={run}><Icon />{label}</button>)}
+          </nav>}
           <div className="launch">
-            <button className="primary start" disabled={r.connecting} onClick={start}>
-              <AudioLines /> <span>{r.connecting ? 'Connecting…' : 'Talk to ' + who}</span>
+            <button className="primary start" onClick={start}>
+              <AudioLines /> <span>Talk to {who}</span>
             </button>
             {keyboard}
           </div>
         </>}
-        {r.connected && <div className="callBar">
+        {r.connected && !r.connecting && <div className="callBar">
           <Presence analysersRef={r.analysersRef} connected muted={r.muted} />
           <span role="status">{callStatus}</span>
           <button className="circle mute" aria-label={r.muted ? 'Unmute microphone' : 'Mute microphone'}
@@ -176,26 +229,24 @@ export default function App() {
         {composing && <form className="composer" onSubmit={e => { e.preventDefault(); send(draft) }}>
           {(!chat || compact) && <button type="button" className="circle" aria-label="Close keyboard"
             onClick={() => setTyping(false)}><X /></button>}
-          <input aria-label="Message" placeholder={`Message ${who}…`} value={draft} autoComplete="off"
-            autoFocus={typing} onKeyDown={e => { if (e.key === 'Escape') setTyping(false) }}
-            onChange={e => setDraft(e.target.value)} enterKeyHint="send" />
+          <Draft value={draft} onChange={setDraft} who={who} typing={typing} hide={() => setTyping(false)} />
           {chat && !r.connected && <button type="button" className="circle" aria-label="Start talking"
             onClick={start} disabled={r.connecting} title="Start talking"><Mic /></button>}
           <button className="circle send" type="submit" disabled={!draft.trim() || r.sending} aria-label="Send"><ArrowUp /></button>
         </form>}
       </footer>
 
-      {panel && <Dialog title={panel} close={close}>
+      {panel && <Dialog title={panel} previous={panels.at(-2)}
+        back={() => setPanels(stack => stack.slice(0,-1))} close={close}>
         {panel === 'Integrations' && <Integrations cameras={cameras} />}
-        {panel === 'Settings' && <>
-          <button className="sheetAction" onClick={() => setPanel('Integrations')}>
+        {panel === 'Settings' && <Preferences r={r} who={who} close={close} cameras={cameras}>
+          <button className="sheetAction" onClick={() => open('Integrations')}>
             <Blocks />Integrations<ChevronRight />
           </button>
-          {commands.length > 0 && <button className="sheetAction" onClick={() => setPanel('Frequent commands')}>
+          {commands.length > 0 && <button className="sheetAction" onClick={() => open('Frequent commands')}>
             <Sparkles />Frequent commands<ChevronRight />
           </button>}
-          <Preferences r={r} who={who} close={close} cameras={cameras} />
-        </>}
+        </Preferences>}
         {panel === 'Cameras' && <Cameras playing={camera} stop={() => setCamera(null)}
           view={c => { setCamera(c); close() }} />}
         {panel === 'Frequent commands' && commands.map(({ text, label }) => {
@@ -221,7 +272,7 @@ export default function App() {
         {panel === 'New chat' && <>
           <p>Clear the current conversation from this screen?</p>
           <div className="btnRow">
-            <button className="primary" onClick={() => { r.clearChat(); setTyping(false); close() }}><CirclePlus />New chat</button>
+            <button className="primary" onClick={() => { r.clearChat(); setDraft(''); setTyping(false); close() }}><CirclePlus />New chat</button>
             <button className="linkBtn" onClick={close}>Cancel</button>
           </div>
         </>}

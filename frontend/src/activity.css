@@ -17,7 +17,7 @@ dialog.activitySheet::backdrop { background:#08061361;backdrop-filter:blur(5px);
 .activitySky{
   display:flex;align-items:flex-end;position:relative;isolation:isolate;padding:24px 26px 16px;
   background:linear-gradient(110deg,#202039 10%,#2420377a 60%,#20203436),var(--city-night) 66% 73%/150% auto;
-  height:clamp(98px,15dvh,136px);flex:none;
+  height:clamp(85px,12.5dvh,117px);flex:none;
 }
 .activitySky::before{
   content:'';position:absolute;inset:0;z-index:-1;
@@ -27,7 +27,7 @@ dialog.activitySheet::backdrop { background:#08061361;backdrop-filter:blur(5px);
 .activitySky h2 {font-size:clamp(42px,6dvh,54px);letter-spacing:-.045em}
 .activitySky .circle{position:absolute;top:13px;right:13px;background:#0d0c1f52}
 .activitySky .circle:hover {background:#0d0c1f9c}
-.activityTabs {display:flex;padding:0 26px;gap:27px;border-bottom:1px solid #ffffff20}
+.activityTabs {display:flex;align-items:center;padding:0 26px;gap:23px;border-bottom:1px solid #ffffff20}
 .activityTabs button{position:relative;min-height:46px;color:#c3becb;font-weight:550;font-size:15px;letter-spacing:-.015em}
 .activityTabs button[aria-pressed=true]{color:var(--accent)}
 .activityTabs button[aria-pressed=true]::after{
@@ -35,34 +35,46 @@ dialog.activitySheet::backdrop { background:#08061361;backdrop-filter:blur(5px);
 }
 .activityLog{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff38 transparent;
   padding:0 26px max(28px,env(safe-area-inset-bottom));flex:1;min-height:0}
-.dayTitle{min-height:42px;display:flex;align-items:center;justify-content:space-between;margin:14px 0 0}
-.dayTitle h3{font-size:14px;margin:0;font-weight:650;color:#f0e8de}
-.dayTitle .linkBtn{font-size:13px;min-height:40px;font-weight:500}
-.actions .dayTitle svg,.actions .activityMessage button svg{width:17px;height:17px}
+.activityTabs .circle{margin-left:auto;margin-right:-10px}
+.actions .activityTabs .circle svg{width:19px}
+.activityTabs .circle[aria-expanded=true]{color:var(--accent)}
+.activitySheet .activitySearch{margin:12px 21px 3px;width:auto;flex:none;font-size:16px}
+.activityTools{display:flex;gap:6px;align-items:center;justify-content:space-between;padding-top:10px;flex-wrap:wrap}
+.activityTools .linkBtn,.issueToggle{font-size:13px;min-height:38px;font-weight:550;gap:5px}
+.activityTools .linkBtn{margin-left:auto}
+.issueToggle{color:#ffb3a2;padding:0 9px;border-radius:12px;background:#ff957c0e;border:1px solid transparent}
+.issueToggle:is(:hover,[aria-pressed=true]){background:#ff957c1f;border-color:#ffb3a250}
+.issueToggle b{font-variant-numeric:tabular-nums;color:var(--ink)}
+.actions .activityTools svg,.actions .activityMessage button svg{width:16px;height:16px}
+.dayTitle{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;
+  color:#c0babb;margin:17px 0 0;display:flex;align-items:center;gap:12px}
+.dayTitle::after{content:"";height:1px;background:#ffffff18;flex:1}
 .event {--tone:#ffc18a;--gap:13px;--mark:42px}
 .event+.event {border-top:1px solid #ffffff14}
 .event.dream {--tone:#c5b5ff}
 .event.brief {--tone:#8ee2d1}
-.eventButton {width:100%;align-items:start;gap:var(--gap);text-align:left;padding:15px 0 17px}
+.event.attention{--tone:#ffaf9e}
+.eventButton {width:100%;align-items:start;gap:var(--gap);text-align:left;padding:15px 0}
 .eventButton:hover strong {color:var(--tone)}
-.eventIcon{display:grid;place-items:center;flex:none;width:var(--mark);height:var(--mark);border-radius:50%;
+.eventIcon{position:relative;display:grid;place-items:center;flex:none;width:var(--mark);height:var(--mark);border-radius:14px;
   color:var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent)}
 .actions .eventIcon svg{width:21px;height:21px}
 .eventCopy{min-width:0;flex:1;overflow-wrap:anywhere}
-.eventMeta{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.4;color:#bcb6c3}
+.eventMeta{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;font-size:12.5px;line-height:1.4;color:#bcb6c3}
 .eventMeta span{color:var(--tone)}
 .eventMeta span::before{content:'·';margin-right:8px;color:#a89eaf}
 .eventMeta .error{color:#ffa59d}
 .eventMeta .paused{color:var(--accent)}
-.eventMeta i{background:#ffc889;width:7px;height:7px;border-radius:50%;flex:none}
+.eventIcon i{position:absolute;background:#ffc889;width:11px;height:11px;border:2px solid var(--paper);border-radius:50%;top:-2px;right:-2px}
 .eventCopy>strong {display:block;font-size:17px;line-height:1.32;letter-spacing:-.02em;margin-top:4px;font-weight:600}
 .eventCopy>strong::first-letter,.eventPreview::first-letter {text-transform:uppercase}
 .eventPreview,.eventDetail {color:#c7c4cf;display:block;font-size:14.5px;line-height:1.5;margin-top:5px}
 .eventPreview {display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .actions .eventArrow{width:17px;height:17px;margin-top:12px;color:#bab4c0;transition:transform .2s}
 .eventButton[aria-expanded=true] .eventArrow{transform:rotate(180deg);color:var(--tone)}
-.eventDetail{margin:-8px 0 19px calc(var(--gap) + var(--mark));white-space:pre-wrap;color:#eee8e1;
+.eventDetail{margin:-4px 0 17px calc(var(--gap) + var(--mark));white-space:pre-wrap;color:#eee8e1;
   overflow-wrap:anywhere;font-size:15.5px;line-height:1.6}
+.event.brief .eventDetail{margin-left:0;padding:14px 16px;border-radius:15px;background:#ffffff08}
 .eventDetail a{color:var(--accent);text-underline-offset:3px}
 .activityMessage{display:flex;align-items:center;flex-direction:column;text-align:center;margin:14% auto;
   max-width:275px;font-size:15px;color:var(--muted);gap:8px}
@@ -73,7 +85,7 @@ dialog.activitySheet::backdrop { background:#08061361;backdrop-filter:blur(5px);
   .activitySheet>section{height:min(88dvh,100dvh - env(safe-area-inset-top) - 16px)}
   .activitySky{padding:18px 21px 12px}
   .activityLog,.activityTabs{padding-inline:21px}
-  .activityTabs{gap:22px}
+  .activityTabs{gap:clamp(12px,4.5vw,22px)}
   .event{--gap:11px;--mark:37px}
   .eventDetail{margin-left:0}
   .actions .activityTrigger{padding:0 10px;margin:0;gap:6px}
@@ -85,7 +97,10 @@ dialog.activitySheet::backdrop { background:#08061361;backdrop-filter:blur(5px);
   .actions .activityTrigger span{display:none}
   .actions .activityTrigger{width:42px;border:0;background:none}
   .activityTrigger b{position:absolute;top:0;right:-2px}
-  .activityTabs{gap:17px}
+  .activityTabs{gap:10px}
+  .activityLog,.activityTabs{padding-inline:15px}
+  .activityTools .linkBtn,.issueToggle{font-size:12px;gap:3px}
+  .issueToggle{padding-inline:5px}
   .activityTabs button{font-size:14px}
 }
 @media(max-height:540px){

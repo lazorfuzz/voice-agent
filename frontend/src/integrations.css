@@ -1,45 +1,59 @@
 .serviceList,.setup,.setup fieldset,.setupField{display:grid;grid-template-columns:minmax(0,1fr)}
-.serviceList{margin-top:-6px}
+.serviceList{gap:16px}
+.serviceList h3{margin:0 0 2px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase}
 .serviceRow{
-  display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;text-align:left;
-  align-items:center;gap:10px;padding:9px 0;font-size:15px;font-weight:550;
-  border-bottom:1px solid #ffffff12;line-height:1.25
+  width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;text-align:left;
+  align-items:center;gap:10px;padding:7px 0;font-size:15px;font-weight:550;
+  line-height:1.25;border-radius:10px
 }
 .serviceRow:hover{background:#ffffff08}
 .serviceRow>svg{width:15px;color:#bdb9bb}
-.serviceRow>span:nth-child(2){font-size:12px;color:var(--accent)}
-.serviceRow>span.linked:nth-child(2),.setupSuccess{color:#99e5c6}
-.serviceRow .linked:before{content:"";display:inline-block;width:5px;height:5px;border-radius:5px;background:currentColor;margin:0 5px 2px 0}
-.serviceList .fieldHint{margin:16px 0 0}
+.serviceState{font-size:12px;color:var(--accent)}
+.serviceState.linked,.setupSuccess{color:#99e5c6}
+.serviceState.linked:before{content:"";display:inline-block;width:5px;height:5px;border-radius:5px;background:currentColor;margin:0 5px 2px 0}
+.serviceList .fieldHint{border-top:1px solid #ffffff16;padding-top:12px}
 .serviceBadge{
   flex:none;display:grid;place-items:center;width:34px;height:34px;
   border-radius:12px;background:color-mix(in srgb,currentColor 11%,transparent)
 }
 .serviceBadge svg{width:19px;stroke-width:1.75}
 .setupNav,.setupSuccess,.setupPermission,.setupLight,.redirectCopy{display:flex;gap:10px;align-items:center}
-.setupNav{margin-left:-10px}
-.setupNav strong{font-size:17px;line-height:1.2}
+.setupNav{padding-bottom:14px;border-bottom:1px solid #ffffff16}
+.setupNav strong{display:block;font-size:17px;line-height:1.2}
+.setupNav>div{outline:0}
+.setup .setupNav button{margin-left:auto;white-space:nowrap;font-size:13px}
 .setup,.setup fieldset{gap:15px}
 .setup fieldset{border:0;min-width:0;padding:0;margin:0}
 .panel .setup form,.setup p,.setup .sheetAction{margin:0;text-align:left}
 .setup .primary{font-size:15px;min-height:46px;width:100%;text-align:center}
+.setup .linkBtn{min-height:40px}
 .setup a:not(.primary){color:var(--accent)}
-.setupField{gap:5px;font-size:13px;color:var(--muted);font-weight:600}
+.setup a.sheetAction{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.setupField{gap:5px;font-size:14px;font-weight:600}
 .setup input{font-weight:400;font-size:16px;color:var(--ink)}
-.setup input:focus{outline:1px solid var(--accent)}
-.setupPermission{align-items:flex-start;color:var(--muted);font-size:14px;line-height:1.4}
+.setup .formInput{background:#ffffff0c;border-color:#ffffff23}
+.setup .command{overflow-wrap:anywhere}
+.setup input[name=pin]{font-size:22px;letter-spacing:.25em;text-align:center;text-transform:uppercase}
+.setupPermission{align-items:flex-start;color:var(--muted);font-size:14px;line-height:1.4;cursor:pointer}
 .setupPermission input{margin:2px 0 0;flex:none;width:18px;height:18px;accent-color:var(--accent)}
 .setupLight{flex-wrap:wrap;align-items:flex-end;gap:6px;margin-right:-9px}
 .setupLight label:first-child{flex:1;min-width:0}
-.setupLight label:nth-child(2){width:49%}
+.setupLight label:nth-child(2){width:max(49%,135px)}
 .setupLight label:nth-child(2) input{padding-inline:6px;font-family:monospace}
-.setup a.primary{display:flex;align-items:center;justify-content:center}
-.redirectCopy span{word-break:break-word;overflow-wrap:break-word}
+.setupLight button{width:40px}
 .bulbReply{width:100%;font-size:12px;color:var(--muted)}
 .bulbReply.found{color:#99e5c6}
-.setupLight button{width:34px}
-.redirectCopy{justify-content:space-between;font-size:13px;text-align:left;padding:12px;border-radius:12px;background:#ffffff0c;color:var(--accent);overflow-wrap:anywhere}
+.redirectCopy{
+  justify-content:space-between;font-size:13px;padding:8px 4px 8px 12px;
+  border-radius:12px;background:#ffffff0c;color:var(--accent)
+}
+.redirectCopy span{overflow-wrap:anywhere;user-select:all}
+.tvSearch{font-size:14px}
+.tvSearch summary{padding:8px 0;cursor:pointer}
 @media(max-width:420px){
-  dialog[aria-label=Integrations] .panel{padding:20px}
   .serviceRow{gap:7px;font-size:14px}
+}
+@media(max-width:365px){
+  .setupLight label:first-child{flex-basis:100%;margin-right:9px}
+  .setupLight label:nth-child(2){flex:1}
 }

@@ -62,3 +62,29 @@ test('sign-in carries the view once and does not consume another draw', () => {
 test('private browsing still gets a city when storage fails', () => {
   assert.ok(tab(true)().slug)
 })
+
+test('pinning persists across visits and shuffle resumes in another city', () => {
+  const memory = new Map()
+  const storage = {
+    getItem: key => memory.get(key), setItem: (key, value) => memory.set(key, value),
+    removeItem: key => memory.delete(key),
+  }
+  function load() {
+    const root = { dataset: {}, style: { setProperty() {} } }
+    const sandbox = { sessionStorage: storage, localStorage: storage,
+      document: { documentElement: root, addEventListener() {} } }
+    runInNewContext(script, sandbox)
+    return sandbox.kronikSkyline
+  }
+  const view = load()
+  view.select('tokyo')
+  const next = load()
+  assert.equal(next.pinned, true)
+  assert.equal(next.current, 'tokyo')
+  next.select('unknown')
+  assert.equal(next.current, 'tokyo')
+  next.select('')
+  assert.equal(next.pinned, false)
+  assert.notEqual(next.current, 'tokyo')
+  assert.equal(load().pinned, false)
+})
