@@ -1732,7 +1732,7 @@ async def entry(ctx: agents.JobContext):
     if not ambient and not is_watch:
         await session.say(personas.pick_greeting(persona))
 
-    if config.is_enabled("ring") and os.environ.get("RING_TOKEN_JSON"):
+    if config.is_enabled("ring"):
         ring_events.attach(session, ctx.add_shutdown_callback)
 
     # ---- Session-completion notification: poll the DB for finished sessions that haven't

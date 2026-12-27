@@ -36,9 +36,7 @@ def _run(script, *args):
 # ---------- integrations whose existing auth script already persists its own secrets ----------
 def onboard_ring():
     """Ring: interactive Amazon login (+ 2FA) -> RING_TOKEN_JSON."""
-    if _run("ring_auth.py") == 0:
-        env_store.enable("RING_ENABLED")
-        print("\n✓ Ring enabled. Restart the agent to expose the camera tools.")
+    _run("ring_auth.py")
 
 
 def onboard_petlibro():

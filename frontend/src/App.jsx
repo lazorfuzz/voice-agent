@@ -4,6 +4,7 @@ import {
   SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight,
 } from 'lucide-react'
 import { useRoom } from './useRoom.js'
+import Cameras, { Viewer } from './Cameras.jsx'
 import Presence from './Presence.jsx'
 import Preferences from './Preferences.jsx'
 import Activity from './Activity.jsx'
@@ -79,6 +80,8 @@ export default function App() {
   const [typing, setTyping] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState('')
+  const [camera, setCamera] = useState(null)
+  const cameras = () => setPanel('Cameras')
   const who = r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
   const commands = commandList(r.cmdPills)
   const chat = r.messages.length > 0
@@ -87,7 +90,7 @@ export default function App() {
   const listening = r.connected && !r.muted && r.agentState === 'listening'
   const callStatus = r.muted ? 'Muted' : listening ? (r.ambient ? 'Ambient mode' : 'Listening')
     : ({ speaking:'Speaking', thinking:'Thinking', initializing:'Getting ready', idle:'Ready' })[r.agentState] || 'Connected'
-  const error = r.status.state === 'error' ? r.status.text : r.cameraError
+  const error = r.status.state === 'error' ? r.status.text : ''
   const close = () => setPanel('')
   const send = text => {
     if (!text.trim() || r.sending) return
@@ -125,20 +128,13 @@ export default function App() {
             <button className="circle" disabled={r.sending || r.connecting} aria-label="New chat" title="New chat"
               onClick={() => setPanel('New chat')}><SquarePen /></button>
           )}
+          <button className="circle" aria-label="Cameras" title="Cameras" onClick={cameras}><Video /></button>
           <Activity />
           <button className="circle" aria-label="Settings" title="Settings" onClick={() => setPanel('Settings')}><SlidersHorizontal /></button>
         </div>
       </header>
 
-      {r.liveActive && (
-        <section className="camera">
-          <div className="cameraBar">
-            <Video /> Bedroom · {r.liveStatus || 'connecting'}
-            <button className="circle" onClick={r.stopLiveView} aria-label="Close live view"><X /></button>
-          </div>
-          <video ref={r.liveVideoRef} autoPlay playsInline />
-        </section>
-      )}
+      {camera && <Viewer key={camera.id} camera={camera} choose={cameras} stop={() => setCamera(null)} />}
 
       {chat ? <Transcript messages={r.messages} who={who} compact={compact} /> : (
         <main className="welcome">
@@ -193,8 +189,10 @@ export default function App() {
           {commands.length > 0 && <button className="sheetAction" onClick={() => setPanel('Frequent commands')}>
             <Sparkles />Frequent commands<ChevronRight />
           </button>}
-          <Preferences r={r} who={who} close={close} />
+          <Preferences r={r} who={who} close={close} cameras={cameras} />
         </>}
+        {panel === 'Cameras' && <Cameras playing={camera} stop={() => setCamera(null)}
+          view={c => { setCamera(c); close() }} />}
         {panel === 'Frequent commands' && commands.map(({ text, label }) => {
           const Icon = shortcut(text)
           return <button key={text} className="command" disabled={r.sending} onClick={() => send(text)}><Icon />{label}<ChevronRight /></button>

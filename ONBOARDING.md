@@ -1,9 +1,32 @@
 # Integrations & onboarding
 
-Out of the box the assistant has **no tools** — it just converses. **Every** capability,
-including OpenCode background sessions and each home integration, is **opt-in**: a tool only
-appears to the voice + chat agent once you onboard it, which links the integration, stores its
-secrets in `agent/.env.local`, and sets its `<NAME>_ENABLED` flag.
+## Cameras
+
+Choose **Cameras** in the top bar or **Settings → Cameras**. You can switch
+between saved cameras by tapping the name above the video. Close the viewer to
+stop the stream. The viewer opens one feed at a time and starts muted.
+
+- **Connect Ring** signs in to one shared Ring account. Enter the email and
+  password in the camera form, then the Ring verification code if prompted.
+  Cameras and doorbells appear automatically. Choose **Refresh** to pick up
+  devices added in the Ring app. If the session expires, use **Reconnect Ring**.
+  **Disconnect** removes Kronik’s access for everyone using this installation.
+- **Add camera link** saves a name, direct URL and format in this browser’s
+  local storage. Choose MJPEG for image streams, or Video for formats the browser
+  plays directly, including MP4, WebM and native HLS where available. The browser
+  needs network access to the camera. Use HTTPS links on HTTPS pages. RTSP URLs
+  and camera login pages require a browser-compatible streaming gateway.
+  Use the pencil to edit a link or remove it. Links are visible to anyone using
+  the same browser profile, so omit passwords and sensitive tokens.
+
+Use HTTPS or localhost. Only share Kronik with people you trust to see your Ring
+cameras. The native app stores Ring tokens in `agent/.env.local` and Docker uses
+the `ring-data` volume. Sign-in passwords and verification codes are not saved
+by Kronik. Disable request-body recording on any proxy you run. Direct streams
+go straight to the browser. Only Ring supports [optional still descriptions](README.md#ring-camera-descriptions)
+and event history. Start a new voice call after linking to pick up the camera tools.
+
+## Other integrations
 
 Start by copying the template:
 
@@ -25,7 +48,6 @@ Restart the agent afterward so it picks up the newly enabled tools.
 | `wiz`      | WiZ smart lights            | UDP-discovers bulbs on your LAN, you name each one | Bulbs set up in the WiZ app on the same LAN |
 | `nest`     | Nest thermostat             | Guided: paste the SDM project/OAuth values | A Google **Device Access** (SDM) project + OAuth client (a one-time Google Cloud setup) |
 | `tesla`    | Tesla vehicle               | Registers your domain, OAuth login (browser), then you tap a virtual-key link | A Tesla **developer app** + a public HTTPS domain hosting the command-signing key |
-| `ring`     | Ring cameras                | Amazon email/password/2FA login | A Ring account |
 | `tv`       | Android / Google TV         | Enter the TV's IP, type the on-screen PIN | TV on the LAN with the Android TV Remote service |
 | `petlibro` | PetLibro pet feeder         | PetLibro email/password login | A PetLibro account |
 | `roomba`   | iRobot Roomba               | iRobot cloud login to fetch the local password, then enter the Roomba's LAN IP | A Roomba on the LAN + iRobot account |

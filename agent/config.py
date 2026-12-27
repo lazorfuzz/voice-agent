@@ -79,6 +79,9 @@ ALWAYS_ON_TOOLS = {
 
 
 def is_enabled(name: str) -> bool:
+    if name == "ring":
+        import ring_account
+        return ring_account.enabled()
     spec = INTEGRATIONS.get(name)
     return bool(spec) and _flag(spec["flag"])
 

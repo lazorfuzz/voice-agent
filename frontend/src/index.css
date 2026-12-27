@@ -4,7 +4,7 @@
   --bottom:max(3.8dvh,calc(env(safe-area-inset-bottom) + 10px));
   --key:clamp(54px,8dvh,68px);
 }
-.actions,.callBar,.cameraBar,.status,.notice,.composer,.btnRow,.fieldTop,.rowField,.formVoiceRow,.panelTitle,.shortcuts,.launch{
+.actions,.callBar,.status,.notice,.composer,.btnRow,.fieldTop,.rowField,.formVoiceRow,.panelTitle,.shortcuts,.launch{
   display:flex;align-items:center;gap:12px
 }
 .circle{width:44px;height:44px;border-radius:50%;flex:none}
@@ -81,15 +81,6 @@ footer{
 .callBar .keyboard svg{width:22px}
 .callBar .hangup{background:#b93e36;color:white;min-height:44px;padding:0 16px;font-size:15px}
 .callBar .hangup:hover:not(:disabled){background:#a33730}
-.camera{
-  display:block;position:absolute;z-index:2;right:var(--x);top:calc(env(safe-area-inset-top) + 96px);
-  width:min(380px,100% - 2 * var(--x));overflow:hidden;border-radius:20px;
-  background:var(--paper);color:white;box-shadow:0 12px 48px #081f2f38
-}
-.cameraBar{padding:4px 5px 4px 16px;font-size:14px}
-.cameraBar button{margin-left:auto}
-.camera video{display:block;width:100%;max-height:40dvh;background:black}
-
 /* Settings and command picker */
 dialog{
   color:var(--ink);background:var(--paper);border:0;border-radius:30px;padding:0;

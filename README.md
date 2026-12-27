@@ -180,7 +180,15 @@ keeps its existing credentials. For local jobs, register the served model in
 OpenCode and use its provider/model ID, clearing both optional settings above.
 An absolute path under the provider `mlx-local` starts with `mlx-local//`.
 
-### Ring camera descriptions
+### Cameras
+
+Open **Cameras** from the top bar or Settings. Choose **Connect Ring** to sign in
+and discover the cameras and doorbells on your household account. Choose **Add
+camera link** for a direct browser video or MJPEG feed. Select a name to watch
+and tap the name above the picture to switch. See [camera setup](ONBOARDING.md#cameras)
+for supported formats, sharing and privacy.
+
+#### Ring camera descriptions
 
 Set `RING_OPENAI_KEY_FILE` in `agent/.env.local` to a private OpenAI key file.
 To reuse the job key, put `RING_OPENAI_KEY_FILE="${OPENCODE_OPENAI_KEY_FILE}"`
@@ -241,12 +249,11 @@ Manage personas from the web UI. Tap the persona dropdown, then *New persona*.
 
 ## Integrations
 
-At the start the assistant has **no tools**. It only converses. Enable one capability at a
-time with the guided CLI. Each command stores its secrets in `agent/.env.local` and sets
-its own `_ENABLED` flag:
+Connect cameras in the web app. For other integrations, use the guided CLI.
+Each command stores its secrets in `agent/.env.local` and sets its own `_ENABLED` flag.
 
 ```bash
-.venv/bin/python agent/onboard.py <opencode|wiz|nest|tesla|ring|tv|petlibro|roomba>
+.venv/bin/python agent/onboard.py <opencode|wiz|nest|tesla|tv|petlibro|roomba>
 ```
 
 On macOS you can also text the assistant from your phone — set `IMESSAGE_ALLOW` in `agent/.env.local`. It carries the same tools as voice, so the allowlist is the

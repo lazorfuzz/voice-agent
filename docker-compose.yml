@@ -31,8 +31,10 @@ services:
       dockerfile: docker/Dockerfile.agent
     image: kronik-agent
     command: python token_server.py
+    volumes: [ring-data:/ring]
     env_file: [.env]
     environment:
+      RING_ENV_FILE: /ring/.env.local
       LIVEKIT_URL: ws://livekit:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-dev-only-secret-change-me-0123456789}
@@ -53,14 +55,27 @@ services:
     image: kronik-agent
     env_file: [.env]
     environment:
+      RING_ENV_FILE: /ring/.env.local
       LIVEKIT_URL: ws://livekit:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-dev-only-secret-change-me-0123456789}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the agent reach an LLM on the host (Linux)
     volumes:
+      - ring-data:/ring
       - models:/models                        # STT/TTS weights download once, persist here
     depends_on: [livekit]
+    restart: unless-stopped
+
+  cameras:
+    image: kronik-agent
+    command: python ring_live.py
+    env_file: [.env]
+    environment:
+      RING_ENV_FILE: /ring/.env.local
+      RING_BIND: 0.0.0.0
+    volumes: [ring-data:/ring]
+    depends_on: [token]
     restart: unless-stopped
 
   # Web UI (built static bundle) + Caddy reverse-proxy for /token, /chat, /rtc.
@@ -71,8 +86,9 @@ services:
     image: kronik-web
     ports:
       - "${WEB_PORT:-8080}:8080"
-    depends_on: [token, livekit]
+    depends_on: [token, livekit, cameras]
     restart: unless-stopped
 
 volumes:
+  ring-data:
   models:

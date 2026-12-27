@@ -5,6 +5,8 @@
 .env.local
 .env.robinhood
 agent/.env.local
+agent/.env.ring.lock
+agent/.ring-tmp-*
 agent/.env.robinhood
 
 # TURN relay secret + config

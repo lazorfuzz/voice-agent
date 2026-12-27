@@ -34,8 +34,8 @@
 		reverse_proxy 127.0.0.1:8790
 	}
 
-	# Ring live-view WebRTC broker (WebSocket + ICE) -> ring_live service
-	handle /live* {
+	# Ring sign-in, camera discovery and WebRTC signaling -> ring_live service
+	handle /live/* {
 		reverse_proxy 127.0.0.1:8791
 	}
 
@@ -106,7 +106,7 @@
 		handle /enroll* {
 			reverse_proxy 127.0.0.1:8790
 		}
-		handle /live* {
+		handle /live/* {
 			reverse_proxy 127.0.0.1:8791
 		}
 		handle {

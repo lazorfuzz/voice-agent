@@ -2,12 +2,11 @@
 import asyncio
 import json
 import logging
-import os
 import time
 
 from ring_doorbell.listen import RingEventListener
 
-from env_store import upsert_env
+import ring_account
 import ring_tools
 
 _log = logging.getLogger("ring_events")
@@ -97,12 +96,13 @@ async def _start_listener() -> bool:
         if _listener is not None:
             return True
         ring = await ring_tools._session()
-        raw = os.environ.get("RING_LISTEN_CREDENTIALS")
+        account = ring_account.settings()
+        raw = account["RING_LISTEN_CREDENTIALS"]
         creds = json.loads(raw) if raw else None
 
         def _save_creds(c):
             try:
-                upsert_env("RING_LISTEN_CREDENTIALS", json.dumps(c))
+                ring_account.save_listener(account["RING_LINK_ID"], c)
             except Exception:
                 _log.exception("ring_events: failed to persist listener credentials")
 

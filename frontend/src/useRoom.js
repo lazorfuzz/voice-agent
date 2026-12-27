@@ -29,10 +29,6 @@ export async function fetchActivity(summary, signal) {
   return (await response.json()).items
 }
 
-// Ring live-view WebRTC broker (WebSocket signalling + ICE servers).
-const LIVE_ICE_URL = sameOrigin ? '/live/ice' : 'http://127.0.0.1:8791/live/ice'
-const _wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-const LIVE_WS_URL = sameOrigin ? `${_wsProto}//${location.host}/live/ws` : 'ws://127.0.0.1:8791/live/ws'
 // One short take is enough: the ECAPA speaker model is robust to far-field, and the gate
 // ADAPTS online (each accepted utterance folds into your profile), so accuracy climbs with
 // use instead of demanding lots of up-front recording. (Multi-take stays supported — bump
@@ -45,7 +41,6 @@ export function useRoom() {
   const [agentState, setAgentState] = useState('')
   const [sending, setSending] = useState(false)
   const [availability, setAvailability] = useState('checking')
-  const [cameraError, setCameraError] = useState('')
   const [connecting, setConnecting] = useState(false)
   const [status, setStatus] = useState({ state: '', text: 'Disconnected' })
   const [messages, setMessages] = useState([])   // {id, isAgent, text, final}
@@ -478,88 +473,6 @@ export function useRoom() {
     } catch (e) { setPreviewingVoice('') }
   }, [])
 
-  /* ---------- Ring live view (WebRTC) ---------- */
-  const liveAbortRef = useRef(null)
-  const liveVideoRef = useRef(null)
-  const livePcRef = useRef(null)
-  const liveWsRef = useRef(null)
-  const [liveActive, setLiveActive] = useState(false)
-  const [liveStatus, setLiveStatus] = useState('')   // '', 'connecting', 'live', 'failed', 'error…'
-
-  const stopLiveView = useCallback(() => {
-    liveAbortRef.current?.abort()
-    liveAbortRef.current = null
-    if (liveWsRef.current) liveWsRef.current.onclose = null
-    try { liveWsRef.current?.send(JSON.stringify({ type: 'stop' })) } catch (e) { /* */ }
-    try { liveWsRef.current?.close() } catch (e) { /* */ }
-    try { livePcRef.current?.close() } catch (e) { /* */ }
-    if (liveVideoRef.current) liveVideoRef.current.srcObject = null
-    liveWsRef.current = null; livePcRef.current = null
-    setLiveActive(false); setLiveStatus('')
-  }, [])
-
-  const startLiveView = useCallback(async (camera = 'bedroom') => {
-    if (liveAbortRef.current) return
-    const controller = new AbortController()
-    liveAbortRef.current = controller
-    setCameraError('')
-    setLiveActive(true); setLiveStatus('connecting')
-    try {
-      const res = await fetch(LIVE_ICE_URL, { headers: _NGROK, signal: controller.signal })
-      const ice = await res.json()
-      if (controller.signal.aborted) return
-      if (!res.ok) {
-        stopLiveView()
-        setCameraError(ice.error || 'Camera unavailable.')
-        return
-      }
-      const pc = new RTCPeerConnection({ iceServers: ice.iceServers || [] })
-      livePcRef.current = pc
-      const stream = new MediaStream()
-      pc.addTransceiver('video', { direction: 'recvonly' })
-      pc.addTransceiver('audio', { direction: 'recvonly' })
-      pc.ontrack = (e) => {
-        stream.addTrack(e.track)
-        if (liveVideoRef.current) liveVideoRef.current.srcObject = stream
-      }
-      pc.onconnectionstatechange = () => {
-        const s = pc.connectionState
-        if (s === 'connected') setLiveStatus('live')
-        else if (s === 'failed' || s === 'disconnected' || s === 'closed') setLiveStatus(s)
-      }
-      const ws = new WebSocket(LIVE_WS_URL + '?camera=' + encodeURIComponent(camera))
-      liveWsRef.current = ws
-      pc.onicecandidate = (e) => {
-        if (e.candidate && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'ice', candidate: e.candidate.candidate,
-                                   sdpMLineIndex: e.candidate.sdpMLineIndex }))
-        }
-      }
-      ws.onclose = () => {
-        if (liveWsRef.current !== ws) return
-        stopLiveView()
-        setCameraError('Camera unavailable. Check the Ring connection and try again.')
-      }
-      ws.onmessage = async (ev) => {
-        const m = JSON.parse(ev.data)
-        if (m.type === 'answer') await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp })
-        else if (m.type === 'ice') {
-          try { await pc.addIceCandidate({ candidate: m.candidate, sdpMLineIndex: m.sdpMLineIndex }) }
-          catch (e) { /* */ }
-        } else if (m.type === 'error') { stopLiveView(); setCameraError(m.message || 'Camera unavailable.') }
-      }
-      ws.onopen = async () => {
-        const offer = await pc.createOffer()
-        await pc.setLocalDescription(offer)
-        ws.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
-      }
-    } catch (e) {
-      if (controller.signal.aborted) return
-      stopLiveView()
-      setCameraError('Couldn’t open the camera.')
-    }
-  }, [stopLiveView])
-
   /* ---------- init ---------- */
   useEffect(() => {
     // NOTE: do NOT request mic permission here — that would prompt on page load. We only
@@ -600,12 +513,10 @@ export function useRoom() {
     previewVoice, previewingVoice,
     ambient, setAmbient,
     enrolled, enrolling, enrollLabel, enrollVoice, deleteSpeaker,
-    liveActive, liveStatus, liveVideoRef, startLiveView, stopLiveView,
     connect, disconnect: teardown, toggleMute, changeMic, sendChatMessage,
-    cmdPills, sending, availability, cameraError,
+    cmdPills, sending, availability,
     clearChat: () => setMessages([]),
     dismissError: () => {
-      setCameraError('')
       if (status.state === 'error') setStatus({ state: '', text: 'Disconnected' })
     },
   }

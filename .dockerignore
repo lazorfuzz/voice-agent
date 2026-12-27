@@ -22,6 +22,8 @@ camera_snaps/
 .env
 .env.local
 agent/.env.local
+agent/.env.ring.lock
+agent/.ring-tmp-*
 agent/.env.robinhood
 Caddyfile
 livekit/livekit.yaml

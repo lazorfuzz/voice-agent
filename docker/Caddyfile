@@ -18,6 +18,9 @@
 	handle /token* {
 		reverse_proxy token:8790
 	}
+	handle /live/* {
+		reverse_proxy cameras:8791
+	}
 	handle /chat* {
 		reverse_proxy token:8790
 	}

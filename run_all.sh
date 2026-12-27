@@ -220,7 +220,7 @@ fi
 echo "[6/7] ngrok public tunnel (optional)..."
 if command -v ngrok >/dev/null 2>&1 && [ -n "$NGROK_DOMAIN" ]; then
   NGROK_URL="--url https://$NGROK_DOMAIN"
-  _running "ngrok http" || "$PY" "$D" "$P/ngrok.log" "$(command -v ngrok)" http 9000 $NGROK_URL --log stdout
+  _running "ngrok http" || "$PY" "$D" "$P/ngrok.log" "$(command -v ngrok)" http 9000 $NGROK_URL --inspect=false --log stdout
   sleep 3
 else
   echo "  skipped (set NGROK_DOMAIN in agent/.env.local for access from anywhere)"

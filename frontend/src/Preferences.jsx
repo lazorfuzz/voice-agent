@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Video, Play, Plus } from 'lucide-react'
 
-export default function Preferences({ r, who, close }) {
+export default function Preferences({ r, who, close, cameras }) {
   const [personaForm, setPersonaForm] = useState(null)   // null | {key?, label, personality, voice}
   const [personaErr, setPersonaErr] = useState('')
   const [savingPersona, setSavingPersona] = useState(false)
@@ -163,12 +163,7 @@ export default function Preferences({ r, who, close }) {
           </div>
         )}
 
-        <button
-          className="sheetAction"
-          onClick={() => { r.liveActive ? r.stopLiveView() : r.startLiveView('bedroom'); close() }}
-        >
-          <Video /><span>{r.liveActive ? 'Close bedroom camera' : 'View bedroom camera'}</span>
-        </button>
+        <button className="sheetAction" onClick={cameras}><Video />Cameras</button>
 
         {document.documentElement.dataset.city && <div className="fieldTop">
           <span className="fieldHint">Skyline · {document.documentElement.dataset.city}</span>

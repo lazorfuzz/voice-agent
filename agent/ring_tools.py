@@ -9,61 +9,71 @@ import time
 from ring_doorbell import Auth, Ring
 from ring_doorbell.const import SNAPSHOT_ENDPOINT, SNAPSHOT_TIMESTAMP_ENDPOINT
 from ring_doorbell.exceptions import AuthenticationError
-from dotenv import dotenv_values
 
-from env_store import upsert_env
+import ring_account
 import openai_responses
 from tool_text import format_age
 
-_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
 USER_AGENT = "kronik-voice-agent/1.0"
-RELINK = "Ring needs to be linked again on your Mac. Run agent/ring_auth.py."
+RELINK = "Ring needs to be linked again. Open Cameras in Kronik and choose Reconnect Ring."
 _log = logging.getLogger(__name__)
 
 _ring = None
 _auth = None
+_link_id = None
 _lock = asyncio.Lock()
 _last_update = 0.0
 _UPDATE_TTL = 30.0   # re-poll device list/state at most this often
 
 
-def _token_updater(token: dict):
-    # library refreshed the OAuth token -> persist the new one (never the password)
-    try:
-        upsert_env("RING_TOKEN_JSON", json.dumps(token))
-    except OSError:
-        _log.warning("Could not save the refreshed Ring token")
+async def _reset():
+    global _auth, _ring, _last_update, _link_id
+    if _auth:
+        await _auth.async_close()
+    _ring = _auth = _link_id = None
+    _last_update = 0.0
 
 
-async def _session() -> Ring:
-    """Cached, authenticated Ring session; refreshes device data on a short TTL."""
-    global _ring, _auth, _last_update
+async def close_session():
     async with _lock:
+        await _reset()
+
+
+async def _session(*, refresh=False) -> Ring:
+    """Reuse the session until the account changes or Ring revokes access."""
+    global _ring, _auth, _last_update, _link_id
+    async with _lock:
+        account = ring_account.settings()
+        link_id = account["RING_LINK_ID"]
+        if link_id != _link_id:
+            await _reset()
+        if not account["RING_TOKEN_JSON"] or not ring_account.enabled():
+            raise AuthenticationError(RELINK)
         if _ring is None:
-            # The interactive sign-in runs in another process. Read its new token
-            # when creating a session, even if this worker predates the sign-in.
-            raw = dotenv_values(_ENV).get("RING_TOKEN_JSON") or os.environ.get("RING_TOKEN_JSON")
-            if not raw:
-                raise AuthenticationError(RELINK)
-            _auth = Auth(USER_AGENT, json.loads(raw), _token_updater)
+            _link_id = link_id
+            _auth = Auth(USER_AGENT, json.loads(account["RING_TOKEN_JSON"]),
+                         lambda token: ring_account.refresh(link_id, token))
             _ring = Ring(_auth)
         try:
             if _ring.session is None:
                 await _ring.async_create_session()
-            if time.time() - _last_update > _UPDATE_TTL:
+            if refresh or time.time() - _last_update > _UPDATE_TTL:
                 await _ring.async_update_data()
                 _last_update = time.time()
         except AuthenticationError:
-            await _auth.async_close()
-            _ring = _auth = None
-            _last_update = 0.0
+            await _reset()
             raise
         return _ring
 
 
-async def cameras() -> list:
-    r = await _session()
+async def cameras(*, refresh=False) -> list:
+    r = await _session(refresh=refresh)
     return list(r.video_devices())
+
+
+async def camera_by_id(device_id: str):
+    """An absent or stale selection must never open a different camera."""
+    return next((cam for cam in await cameras() if str(cam.id) == device_id), None)
 
 
 async def camera_names() -> list:
@@ -71,24 +81,20 @@ async def camera_names() -> list:
 
 
 async def resolve(name: str):
-    """Fuzzy-match a camera by name ('bedroom' -> 'Bedroom Cam'). Falls back to the only
-    camera if there's just one; returns None if nothing matches."""
+    """Prefer exact names, and never guess between multiple matches."""
     cams = await cameras()
-    if not cams:
-        return None
-    if not name:
+    query = name.casefold().strip()
+    if not query:
         return cams[0] if len(cams) == 1 else None
-    q = name.lower().strip()
-    for c in cams:
-        if q == c.name.lower():
-            return c
-    for c in cams:
-        if q in c.name.lower() or c.name.lower() in q:
-            return c
-    tokens = set(q.split())
-    for c in cams:
-        if tokens & set(c.name.lower().split()):
-            return c
+    tokens = set(query.split())
+    for matches in (
+        lambda n: query == n,
+        lambda n: query in n or n in query,
+        lambda n: tokens.intersection(n.split()),
+    ):
+        hits = [c for c in cams if c.name and matches(c.name.casefold())]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
     return cams[0] if len(cams) == 1 else None
 
 
@@ -200,6 +206,11 @@ async def check_camera(name: str = "") -> str:
         return "Camera descriptions are disabled. Set RING_OPENAI_KEY_FILE to enable them."
     try:
         jpeg, camera = await snapshot(name)
+        if camera is None:
+            names = await camera_names()
+            if names:
+                return "Which Ring camera? " + ", ".join(names)
+            return "No Ring cameras found."
     except AuthenticationError:
         return RELINK
     except Exception as exc:
