@@ -249,26 +249,13 @@ Manage personas from the web UI. Tap the persona dropdown, then *New persona*.
 
 ## Integrations
 
-Connect cameras in the web app. For other integrations, use the guided CLI.
-Each command stores its secrets in `agent/.env.local` and sets its own `_ENABLED` flag.
+Open **Settings → Integrations** from the signed-in site or the host’s local browser.
+Choose a service, follow its setup steps, and select the device you want to use. You can
+also go straight to **Cameras** from the top bar. No onboarding scripts or manual agent
+restart are needed. Start a new voice call after changing the tool list.
 
-```bash
-.venv/bin/python agent/onboard.py <opencode|wiz|nest|tesla|tv|petlibro|roomba>
-```
-
-On macOS you can also text the assistant from your phone — set `IMESSAGE_ALLOW` in `agent/.env.local`. It carries the same tools as voice, so the allowlist is the
-security boundary; see [ONBOARDING.md](ONBOARDING.md#imessage-macos-only-optional) for the two
-macOS permissions it needs and the Send & Receive setting that keeps replies from appearing as
-your own messages.
-
-See **[ONBOARDING.md](ONBOARDING.md)** for the needs of each integration (accounts, LAN
-discovery, OAuth flows) and how to disable one. On Docker, add the same vars to `.env`. Restart
-the agent worker afterward:
-
-```bash
-pkill -f "agent.py dev"; bash run_all.sh    # native
-docker compose restart agent                # Docker
-```
+See [Integrations & onboarding](ONBOARDING.md) for provider requirements, iMessage permissions,
+and how to disconnect. In Docker, use the [private setup page](docker/README.md#integrations).
 
 ## Remote access (optional)
 

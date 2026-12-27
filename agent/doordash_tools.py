@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.request
 import fcntl
+import env_store
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -37,6 +38,7 @@ _log = logging.getLogger("kronik.doordash")
 def _cache_get(cache: dict, key):
     now = time.monotonic()
     with _cache_lock:
+        key = (env_store.get("DOORDASH_LINK_ID"), key)
         entry = cache.get(key)
         if not entry:
             return None
@@ -49,7 +51,7 @@ def _cache_get(cache: dict, key):
 
 def _cache_put(cache: dict, key, value, ttl_seconds: float):
     with _cache_lock:
-        cache[key] = (time.monotonic() + ttl_seconds, value)
+        cache[(env_store.get("DOORDASH_LINK_ID"), key)] = (time.monotonic() + ttl_seconds, value)
 
 
 def _invoke_operation(args: list[str]) -> str:

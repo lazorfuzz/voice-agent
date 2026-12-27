@@ -6,7 +6,7 @@ import hashlib
 import time
 import ipaddress
 from datetime import timedelta
-from http.cookies import SimpleCookie
+from web_session import valid_session
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -99,15 +99,7 @@ def _make_session() -> str:
 
 
 def _session_valid(cookie_header: str) -> bool:
-    if not WEB_AUTH_SECRET:
-        return False
-    try:
-        tok = SimpleCookie(cookie_header or "")["kronik_session"].value
-        exp, sig = tok.split(".")
-        want = hmac.new(WEB_AUTH_SECRET.encode(), exp.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(sig, want) and int(exp) > time.time()
-    except Exception:
-        return False
+    return valid_session(cookie_header, WEB_AUTH_SECRET)
 
 
 class TokenHandler(BaseHTTPRequestHandler):
@@ -425,7 +417,7 @@ if __name__ == "__main__":
     import signal
     signal.signal(signal.SIGHUP, _reexec_on_hup)
     server = ThreadingHTTPServer(("0.0.0.0", 8790), TokenHandler)
-    print(f"Token + chat server listening on 0.0.0.0:8790")
+    print("Token + chat server listening on 0.0.0.0:8790")
     print(f"Chat model: {chat_backend.LLM_MODEL}", flush=True)
     print(f"  LIVEKIT_URL={LIVEKIT_URL}")
     try:

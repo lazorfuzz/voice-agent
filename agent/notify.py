@@ -8,6 +8,7 @@ Hard-won AppleScript rules baked in here — reuse this module, don't re-derive 
   - Raw UTF-8 strings (ensure_ascii=False): AppleScript cannot parse \\uXXXX escapes, so an
     emoji in the text otherwise kills the whole script with a syntax error.
 """
+import env_store
 import json
 import os
 import re
@@ -24,10 +25,10 @@ def target() -> str:
     what makes replies arrive as a normal incoming thread instead of looking self-sent —
     see ONBOARDING.md.
     """
-    t = os.environ.get("IMESSAGE_TO", "").strip()
+    t = env_store.get("IMESSAGE_TO", "").strip()
     if t:
         return t
-    handles = [h.strip() for h in os.environ.get("IMESSAGE_ALLOW", "").split(",") if h.strip()]
+    handles = [h.strip() for h in env_store.get("IMESSAGE_ALLOW", "").split(",") if h.strip()]
     return next((h for h in handles if h.lstrip("+").isdigit()), handles[0] if handles else "")
 
 

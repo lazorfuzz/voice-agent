@@ -39,7 +39,7 @@ def _light_args(args, text, first_turn):
     # Resolve explicit labels and room names against the same configuration
     # as the actual dispatcher. Prefer a specific lamp over its group.
     groups = {"bedside", "living room", "bedroom"}
-    for label, _ in wiz_tools._LIGHTS:
+    for label, _ in wiz_tools.lights():
         groups.update((label, re.sub(r"\s+\d+$", "", label)))
         if label[-1:].isdigit() and " " in label:
             groups.add(" ".join(label.split()[-2:]))

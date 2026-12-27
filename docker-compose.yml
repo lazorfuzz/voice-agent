@@ -74,6 +74,7 @@ services:
     environment:
       RING_ENV_FILE: /ring/.env.local
       RING_BIND: 0.0.0.0
+      KRONIK_SETUP_PROXY: "1"
     volumes: [ring-data:/ring]
     depends_on: [token]
     restart: unless-stopped
@@ -86,6 +87,7 @@ services:
     image: kronik-web
     ports:
       - "${WEB_PORT:-8080}:8080"
+      - "127.0.0.1:${SETUP_PORT:-8081}:8081"
     depends_on: [token, livekit, cameras]
     restart: unless-stopped
 

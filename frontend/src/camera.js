@@ -33,9 +33,17 @@ function endpoint(path) {
   return new URL('/live/' + path, local ? 'http://127.0.0.1:8791' : location.origin)
 }
 
-export async function ringRequest(path, body, signal) {
-  if (body && !window.isSecureContext) throw new Error('Open Kronik over HTTPS or localhost to manage Ring.')
-  const headers = { 'X-Kronik': 'cameras' }
+export function ringRequest(path, body, signal) {
+  return liveRequest('cameras', path, body, signal)
+}
+
+export function integrations(path = '', body, signal) {
+  return liveRequest('integrations', 'integrations' + path, body, signal)
+}
+
+async function liveRequest(section, path, body, signal) {
+  if (body && !window.isSecureContext) throw new Error('Open Kronik over HTTPS or localhost to manage connections.')
+  const headers = { 'X-Kronik': section }
   if (body) headers['Content-Type'] = 'application/json'
   let res
   try {
@@ -45,9 +53,9 @@ export async function ringRequest(path, body, signal) {
   } catch {
     throw new Error('Can’t reach Kronik. Check your connection and try again.')
   }
-  if (res.status === 401) throw new Error('Sign back in to Kronik to use Ring.')
+  if (res.status === 401) throw new Error('Sign back in to Kronik to manage connections.')
   const result = await res.json().catch(() => null)
-  if (!res.ok || !result?.status) throw new Error(result?.error || 'Ring is unavailable. Try again.')
+  if (!res.ok || !result?.status) throw new Error(result?.error || 'Can’t reach this service. Try again.')
   return result
 }
 

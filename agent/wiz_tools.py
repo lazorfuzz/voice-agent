@@ -22,22 +22,39 @@ _PORT = 38899
 _BROADCAST = os.environ.get("WIZ_BROADCAST", "255.255.255.255")
 
 
+if __package__:
+    from . import env_store
+else:
+    import env_store
+
+
 def _parse_lights():
     """WIZ_LIGHTS='name=mac, name=mac' -> ordered [(name, mac)]."""
     out = []
-    for entry in os.environ.get("WIZ_LIGHTS", "").split(","):
+    for entry in env_store.get("WIZ_LIGHTS").split(","):
         if "=" in entry:
             name, mac = entry.split("=", 1)
             if name.strip() and mac.strip():
                 out.append((name.strip().lower(), mac.strip().lower()))
     if not out:  # legacy fallback from the first integration round
         for i, mac in enumerate(m.strip().lower() for m in
-                                os.environ.get("WIZ_LAMPS", "").split(",") if m.strip()):
+                                env_store.get("WIZ_LAMPS").split(",") if m.strip()):
             out.append((f"bedside {i + 1}", mac))
     return out
 
 
 _LIGHTS = _parse_lights()
+_link = env_store.get("WIZ_LINK_ID")
+
+
+def lights():
+    global _LIGHTS, _link
+    link = env_store.get("WIZ_LINK_ID")
+    if link != _link:
+        _LIGHTS = _parse_lights()
+        _link = link
+    return _LIGHTS
+
 
 _lock = threading.Lock()
 _ip_by_mac: dict[str, str] = {}
@@ -131,7 +148,7 @@ def _check_neighbors(missing):
 def _discover():
     """Try both WiZ read methods, then check known addresses for missing bulbs."""
     broadcast = os.environ.get("WIZ_BROADCAST", _BROADCAST)
-    wanted = {mac for _, mac in _LIGHTS}
+    wanted = {mac for _, mac in lights()}
     found = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -252,7 +269,7 @@ _ALL_WORDS = ("", "all", "everything", "every light", "all lights", "lights", "t
 def resolve(which=None):
     """Fuzzy-match a spoken target to [(name, mac)]. '' / 'all' / 'lights' -> everything;
     otherwise substring/word match against configured names ('bedside' -> bedside 1+2)."""
-    if not _LIGHTS:
+    if not lights():
         return []
     t = (which or "").lower().strip().rstrip(".!?")
     if t in _ALL_WORDS:

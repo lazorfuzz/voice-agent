@@ -1,35 +1,68 @@
-"""Persist secrets/settings into agent/.env.local — the one place onboarding writes to.
-
-Used by the onboarding CLI (onboard.py) to save tokens and flip integration enable flags.
-Existing per-integration auth scripts have their own copies of this for historical reasons;
-new code should use this module.
-"""
+"""Atomic settings shared by onboarding, token refresh and long-running workers."""
+import fcntl
+from functools import lru_cache
 import os
+from pathlib import Path
+import tempfile
 
-_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
+from dotenv import dotenv_values
+
+PATH = Path(os.getenv("RING_ENV_FILE") or Path(__file__).with_name(".env.local"))
 
 
-def upsert_env(key: str, value: str, path: str = None):
-    """Set KEY=value in .env.local (replace the line if present, else append). chmod 600, and
-    reflect it into the current process env so a subsequent step in the same run sees it."""
-    p = path or _ENV
-    lines = open(p).read().splitlines() if os.path.exists(p) else []
-    newline = f"{key}={value}"
-    for i, ln in enumerate(lines):
-        if ln.startswith(key + "="):
-            lines[i] = newline
-            break
-    else:
-        lines.append(newline)
-    with open(p, "w") as f:
-        f.write("\n".join(lines) + "\n")
+@lru_cache(maxsize=2)
+def _load(path, inode, modified):
+    return dotenv_values(path, interpolate=False)
+
+
+def settings(path=None):
+    path = path or PATH
     try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
-    os.environ[key] = value
+        stat = path.stat()
+        return _load(path, stat.st_ino, stat.st_mtime_ns)
+    except FileNotFoundError:
+        return {}
 
 
-def enable(flag: str):
-    """Turn an integration on by setting its <NAME>_ENABLED flag to true."""
+def get(key, default=""):
+    # Respect existing environment overrides until the first browser edit.
+    values = settings()
+    if values.get(key.partition("_")[0] + "_LINK_ID"):
+        return values.get(key, os.getenv(key, default)) or ""
+    return os.getenv(key, default)
+
+
+def save(changes, *, path=None, expected=None):
+    """Replace a complete link under one lock. Reject stale token callbacks."""
+    path = path or PATH
+    if any(len(v.splitlines()) > 1 or any(c in v for c in ("\n", "\r", "\0", "${"))
+           or v != v.strip() or v.startswith(("'", '"')) or " #" in v
+           for v in changes.values()):
+        raise ValueError("Invalid single-line setting")
+    with path.with_suffix(".ring.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        values = settings(path)
+        if any(values.get(k, os.getenv(k, "")) != v for k, v in (expected or {}).items()):
+            return False
+        lines = path.read_text().splitlines() if path.exists() else []
+        pending = changes.copy()
+        for i, line in enumerate(lines):
+            key = line.partition("=")[0].strip().removeprefix("export ")
+            if key in changes:
+                lines[i] = f"{key}={changes[key]}"
+                pending.pop(key, None)
+        lines.extend(f"{k}={v}" for k, v in pending.items())
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent,
+                                         prefix=".ring-tmp-", delete=False) as tmp:
+            tmp.write("\n".join(lines) + "\n")
+        os.replace(tmp.name, path)
+        os.environ.update(changes)
+        return True
+
+
+def upsert_env(key, value, path=None):
+    save({key: value}, path=Path(path) if path else PATH)
+
+
+def enable(flag):
     upsert_env(flag, "true")

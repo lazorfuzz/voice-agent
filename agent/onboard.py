@@ -78,28 +78,17 @@ def onboard_roomba():
     import roomba_cloud_pw as rc
     email = input("iRobot account email: ").strip()
     pw = getpass.getpass("iRobot password (hidden): ")
-    rc_code = rc.main(email, pw)   # writes /tmp/roomba_blid.txt + /tmp/roomba_pw.txt on success
-    pw = None
-    if rc_code != 0:
-        print("iRobot login failed.")
+    devices = rc.robots(email, pw)
+    if not devices:
+        print("No robots available.")
         return
-    try:
-        blid = open("/tmp/roomba_blid.txt").read().strip()
-        rpw = open("/tmp/roomba_pw.txt").read().strip()
-    except OSError:
-        print("Couldn't read the fetched credentials.")
-        return
+    for i, (name, _, _) in enumerate(devices, 1):
+        print(i, name)
+    index = int(input("Robot number: ")) - 1 if len(devices) > 1 else 0
+    _, blid, rpw = devices[index]
     ip = input("Roomba's LAN IP address: ").strip()
-    env_store.upsert_env("ROOMBA_BLID", blid)
-    env_store.upsert_env("ROOMBA_PASSWORD", rpw)
-    if ip:
-        env_store.upsert_env("ROOMBA_IP", ip)
-    for f in ("/tmp/roomba_blid.txt", "/tmp/roomba_pw.txt"):
-        try:
-            os.remove(f)
-        except OSError:
-            pass
-    env_store.enable("ROOMBA_ENABLED")
+    env_store.save({"ROOMBA_BLID": blid, "ROOMBA_PASSWORD": rpw, "ROOMBA_IP": ip,
+                    "ROOMBA_ENABLED": "true"})
     print("\n✓ Roomba enabled. Restart the agent to expose the vacuum tools.")
 
 
@@ -167,44 +156,8 @@ def onboard_nest():
 # ---------- OpenCode background sessions (the run_agent/session tools) ----------
 def onboard_opencode():
     """Verify opencode + a local-LLM provider, install the lean 'local' agent, enable session tools."""
-    import shutil
-    import json
-    if not (os.path.exists(os.path.expanduser("~/.opencode/bin/opencode")) or shutil.which("opencode")):
-        print("opencode is not installed. Install it, e.g.:")
-        print("    curl -fsSL https://opencode.ai/install | bash")
-        print("Then re-run:  python agent/onboard.py opencode")
-        return
-    cfgdir = os.path.expanduser("~/.config/opencode")
-    os.makedirs(os.path.join(cfgdir, "agent"), exist_ok=True)
-    # install the lean 'local' agent (the prompt that drives dispatched sessions)
-    tmpl = os.path.join(_DIR, "templates", "opencode_local_agent.md")
-    dest = os.path.join(cfgdir, "agent", "local.md")
-    if os.path.exists(dest):
-        print("opencode 'local' agent already present:", dest)
-    elif os.path.exists(tmpl):
-        shutil.copy(tmpl, dest)
-        print("installed opencode 'local' agent ->", dest)
-    # ensure a provider pointing at the local LLM
-    ocjson = os.path.join(cfgdir, "opencode.json")
-    if os.path.exists(ocjson):
-        print("opencode.json already exists — leaving it (ensure it has a provider for your local LLM).")
-    else:
-        base = os.environ.get("OPENAI_BASE_URL", "http://127.0.0.1:8080/v1")
-        key = os.environ.get("OPENAI_API_KEY", "")
-        model = os.environ.get("LLM_MODEL", "").strip()
-        cfg = {
-            "$schema": "https://opencode.ai/config.json",
-            "provider": {"mlx-local": {
-                "npm": "@ai-sdk/openai-compatible", "name": "Local LLM",
-                "options": {"baseURL": base, "apiKey": key},
-                "models": {(model or "local"): {"name": "Local model", "tools": True}}}},
-            "default_agent": "local",
-        }
-        if model:
-            cfg["model"] = f"mlx-local/{model}"
-        with open(ocjson, "w") as f:
-            json.dump(cfg, f, indent=2)
-        print("wrote opencode provider config ->", ocjson)
+    import opencode_setup
+    opencode_setup.configure()
     env_store.enable("OPENCODE_ENABLED")
     print("\n✓ OpenCode sessions enabled. Restart the agent to expose the run_agent/session tools.")
 

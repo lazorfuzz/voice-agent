@@ -17,26 +17,20 @@ import aiohttp
 from tesla_fleet_api import TeslaFleetOAuth
 from tesla_fleet_api.exceptions import VehicleOffline
 
+import env_store
+
 _DIR = os.path.dirname(os.path.abspath(__file__))
-_ENV = os.path.join(_DIR, ".env.local")
-_KEY = os.path.join(_DIR, "..", "tesla_keys", "private-key.pem")
+_ROOT = env_store.PATH.parent if os.getenv("RING_ENV_FILE") else os.path.dirname(_DIR)
+_KEY = os.path.join(_ROOT, "tesla_keys", "private-key.pem")
 _BASE = os.environ.get("TESLA_REGION_BASE", "https://fleet-api.prd.na.vn.cloud.tesla.com")
 
 _lock = asyncio.Lock()
 _session = None
+_loop = None
 _api = None
 _vin = None
 _saved_token = None
-
-
-def _upsert_env(key, value):
-    lines = open(_ENV).read().splitlines() if os.path.exists(_ENV) else []
-    if any(l.startswith(key + "=") for l in lines):
-        lines = [f"{key}={value}" if l.startswith(key + "=") else l for l in lines]
-    else:
-        lines.append(f"{key}={value}")
-    open(_ENV, "w").write("\n".join(lines) + "\n")
-    os.chmod(_ENV, 0o600)
+_link = None
 
 
 def _persist(api):
@@ -44,30 +38,37 @@ def _persist(api):
     global _saved_token
     tok = json.dumps({"access_token": api._access_token, "refresh_token": api.refresh_token,
                       "expires": api.expires})
-    if tok != _saved_token:
-        _upsert_env("TESLA_TOKEN_JSON", tok)
+    if api is _api and tok != _saved_token:
+        env_store.save({"TESLA_TOKEN_JSON": tok}, expected={"TESLA_LINK_ID": _link,
+                                                          "TESLA_TOKEN_JSON": _saved_token})
         _saved_token = tok
 
 
 async def _client():
     """Cached authenticated API + VIN, private key loaded (needed for signed commands)."""
-    global _session, _api, _vin, _saved_token
+    global _session, _api, _vin, _saved_token, _link, _loop
     async with _lock:
-        if _api is None:
-            raw = os.environ.get("TESLA_TOKEN_JSON")
+        link, raw = env_store.get("TESLA_LINK_ID"), env_store.get("TESLA_TOKEN_JSON")
+        if _api is None or link != _link or raw != _saved_token or _loop != asyncio.get_running_loop():
+            if _session is not None:
+                await _session.close()
+            _api = None
+            _link = link
             if not raw:
-                raise RuntimeError("Tesla not linked — run: .venv/bin/python agent/tesla_auth.py")
+                raise RuntimeError("Link Tesla in Settings → Integrations")
             _saved_token = raw
             tok = json.loads(raw)
+            _loop = asyncio.get_running_loop()
             _session = aiohttp.ClientSession()
-            _api = TeslaFleetOAuth(
-                _session, region="na", client_id=os.environ["TESLA_CLIENT_ID"],
-                client_secret=os.environ["TESLA_CLIENT_SECRET"],
-                redirect_uri=os.environ["TESLA_REDIRECT_URI"],
+            api = TeslaFleetOAuth(
+                _session, region="na", client_id=env_store.get("TESLA_CLIENT_ID"),
+                client_secret=env_store.get("TESLA_CLIENT_SECRET"),
+                redirect_uri=env_store.get("TESLA_REDIRECT_URI"),
                 access_token=tok["access_token"], refresh_token=tok["refresh_token"],
                 expires=tok["expires"])
-            await _api.get_private_key(_KEY)          # MUST precede any specificSigned()
-            _vin = (await _api.products())["response"][0]["vin"]
+            await api.get_private_key(_KEY)          # MUST precede any specificSigned()
+            _vin = env_store.get("TESLA_VIN") or (await api.products())["response"][0]["vin"]
+            _api = api
         return _api, _vin
 
 

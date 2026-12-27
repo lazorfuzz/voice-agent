@@ -202,7 +202,7 @@ class _Driver:
         """One sentence of TTS is starting: start the replay task. Reuses the speaking
         period's baseline (captured on the first sentence), so it never re-snapshots a
         pulse transient."""
-        if not self.enabled or not W._LIGHTS:
+        if not self.enabled or not W.lights():
             return
         self._stop_task()                  # stop the prior sentence's task (keeps baseline)
         # Anchor the playback clock to AUDIO START (now), not to snapshot completion.
@@ -304,7 +304,7 @@ class _Driver:
         # otherwise drop out that turn (the "only one lamp tracks" bug) — so fall back to
         # its last-known-good baseline; only a definitive "off" removes it.
         from concurrent.futures import ThreadPoolExecutor
-        lights = W._LIGHTS
+        lights = W.lights()
         with ThreadPoolExecutor(max_workers=max(1, len(lights))) as ex:
             pilots = list(ex.map(lambda nm: (nm[1], W.get_pilot_fast(nm[1], 0.25)), lights))
         base = {}

@@ -11,7 +11,8 @@ import session_db as db
 # scheduler process. Read the current job setting when each job starts.
 from dotenv import dotenv_values
 _settings = dotenv_values(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
-OC = os.path.expanduser("~/.opencode/bin/opencode")
+import opencode_setup
+OC = opencode_setup.binary() or os.path.expanduser("~/.opencode/bin/opencode")
 
 
 def setting(name):

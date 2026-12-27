@@ -9,9 +9,8 @@ import threading
 
 from roombapy import RoombaFactory
 
-_IP = os.environ.get("ROOMBA_IP", "")
-_BLID = os.environ.get("ROOMBA_BLID", "")
-_PW = os.environ.get("ROOMBA_PASSWORD", "")
+import env_store
+
 _DEBUG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "roomba_debug.log")
 
 # The Roomba allows only ONE local MQTT connection at a time, and both the text-chat
@@ -28,11 +27,13 @@ def _log(msg):
         pass
 
 
-def _connect(tries=2):
+def _connect(tries=2, settings=None):
     """Open a fresh local connection and wait for state. Caller MUST disconnect()."""
+    get = env_store.get if settings is None else settings.get
     last = None
     for attempt in range(tries):
-        r = RoombaFactory.create_roomba(address=_IP, blid=_BLID, password=_PW)
+        r = RoombaFactory.create_roomba(address=get("ROOMBA_IP"), blid=get("ROOMBA_BLID"),
+                                        password=get("ROOMBA_PASSWORD"))
         try:
             r.connect()
         except Exception as e:   # e.g. slot briefly held by a releasing connection

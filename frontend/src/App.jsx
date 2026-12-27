@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp, Cat, CirclePlus, AudioLines, Keyboard, Maximize2, Minimize2, Lightbulb, Lamp, Mic, MicOff, PhoneOff,
-  SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight,
+  SlidersHorizontal, Thermometer, Sparkles, SquarePen, SunMedium, Video, X, ChevronRight, Blocks,
 } from 'lucide-react'
 import { useRoom } from './useRoom.js'
 import Cameras, { Viewer } from './Cameras.jsx'
 import Presence from './Presence.jsx'
+import Integrations from './Integrations.jsx'
 import Preferences from './Preferences.jsx'
 import Activity from './Activity.jsx'
 import { Penthouse, useSky } from './Penthouse.jsx'
@@ -79,7 +80,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [typing, setTyping] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [panel, setPanel] = useState('')
+  const [panel, setPanel] = useState(location.hash === '#finish-link' ? 'Integrations' : '')
   const [camera, setCamera] = useState(null)
   const cameras = () => setPanel('Cameras')
   const who = r.personaList.find(p => p.key === r.persona)?.label || 'Kronik'
@@ -185,7 +186,11 @@ export default function App() {
       </footer>
 
       {panel && <Dialog title={panel} close={close}>
+        {panel === 'Integrations' && <Integrations cameras={cameras} />}
         {panel === 'Settings' && <>
+          <button className="sheetAction" onClick={() => setPanel('Integrations')}>
+            <Blocks />Integrations<ChevronRight />
+          </button>
           {commands.length > 0 && <button className="sheetAction" onClick={() => setPanel('Frequent commands')}>
             <Sparkles />Frequent commands<ChevronRight />
           </button>}

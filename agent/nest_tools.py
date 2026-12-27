@@ -2,18 +2,13 @@
 cloud API. Nest exposes no local API, so this is the official supported path. Credentials
 (OAuth client + long-lived refresh token + device id) live in .env.local; the short-lived
 access token is refreshed automatically and cached."""
-import os
+import env_store
 import json
 import time
 import threading
 import urllib.request
 import urllib.parse
 
-_PROJECT = os.environ.get("NEST_PROJECT_ID", "")
-_CLIENT_ID = os.environ.get("NEST_CLIENT_ID", "")
-_CLIENT_SECRET = os.environ.get("NEST_CLIENT_SECRET", "")
-_REFRESH = os.environ.get("NEST_REFRESH_TOKEN", "")
-_DEVICE = os.environ.get("NEST_DEVICE_ID", "")
 _SDM = "https://smartdevicemanagement.googleapis.com/v1"
 
 _lock = threading.Lock()
@@ -30,14 +25,16 @@ def _f2c(f):
 
 def _access_token():
     with _lock:
-        if _token["value"] and time.time() < _token["exp"] - 60:
+        link = env_store.get("NEST_LINK_ID")
+        if _token.get("link") == link and _token["value"] and time.time() < _token["exp"] - 60:
             return _token["value"]
         data = urllib.parse.urlencode({
-            "client_id": _CLIENT_ID, "client_secret": _CLIENT_SECRET,
-            "refresh_token": _REFRESH, "grant_type": "refresh_token",
+            "client_id": env_store.get('NEST_CLIENT_ID'), "client_secret": env_store.get('NEST_CLIENT_SECRET'),
+            "refresh_token": env_store.get('NEST_REFRESH_TOKEN'), "grant_type": "refresh_token",
         }).encode()
         r = json.load(urllib.request.urlopen(
             urllib.request.Request("https://oauth2.googleapis.com/token", data=data), timeout=15))
+        _token["link"] = link
         _token["value"] = r["access_token"]
         _token["exp"] = time.time() + r.get("expires_in", 3600)
         return _token["value"]
@@ -46,17 +43,17 @@ def _access_token():
 def _api(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
-        f"{_SDM}/enterprises/{_PROJECT}/{path}", data=data, method=method,
+        f"{_SDM}/enterprises/{env_store.get('NEST_PROJECT_ID')}/{path}", data=data, method=method,
         headers={"Authorization": f"Bearer {_access_token()}", "Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(req, timeout=20))
 
 
 def _cmd(command, params):
-    return _api("POST", f"devices/{_DEVICE}:executeCommand", {"command": command, "params": params})
+    return _api("POST", f"devices/{env_store.get('NEST_DEVICE_ID')}:executeCommand", {"command": command, "params": params})
 
 
 def _traits():
-    return _api("GET", f"devices/{_DEVICE}").get("traits", {})
+    return _api("GET", f"devices/{env_store.get('NEST_DEVICE_ID')}").get("traits", {})
 
 
 def _t(tr, name, key, d=None):

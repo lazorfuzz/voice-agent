@@ -8,7 +8,7 @@
 # HTTPS before it will grant mic access — front this with your own TLS (a reverse proxy, or
 # `ngrok http 8080`), or switch this block to `tls internal` with your host/IP named. See
 # docker/README.md.
-:8080 {
+(kronik) {
 	# --- API + signaling, proxied to the backend services (same origin as the SPA) ---
 	# LiveKit signaling WebSocket (the client SDK appends /rtc to LIVEKIT_PUBLIC_URL).
 	handle /rtc* {
@@ -19,7 +19,9 @@
 		reverse_proxy token:8790
 	}
 	handle /live/* {
-		reverse_proxy cameras:8791
+		reverse_proxy cameras:8791 {
+			header_up X-Kronik-Local {args[0]}
+		}
 	}
 	handle /chat* {
 		reverse_proxy token:8790
@@ -37,4 +39,14 @@
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+:8080 {
+	import kronik 0
+}
+
+# Compose publishes this listener on loopback only. Never forward the
+# browser's own X-Kronik-Local header to the account broker.
+:8081 {
+	import kronik 1
 }

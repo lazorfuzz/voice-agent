@@ -15,6 +15,7 @@ the bridge logs a clear error and exits instead of failing silently.
 Run: python imessage_bridge.py    (run_all.sh starts it whenever IMESSAGE_ALLOW is set)
 """
 import collections
+import fcntl
 import json
 import os
 import plistlib
@@ -28,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
 
+import env_store
 import notify
 
 DB = os.path.expanduser("~/Library/Messages/chat.db")
@@ -57,26 +59,20 @@ _SEEN_IN = collections.deque(maxlen=30)       # (norm_text, ts) recently PROCESS
 REPEAT_WINDOW = 180                           # s: identical request inside this = ignored
 
 
+def _normalize(handle):
+    h = (handle or "").strip().lower()
+    if re.fullmatch(r"[+0-9(). -]+", h):
+        digits = re.sub(r"\D", "", h)
+        return "+1" + digits if len(digits) == 10 and not h.startswith("+") else "+" + digits
+    return h
+
+
 def _allowed() -> set:
-    raw = os.environ.get("IMESSAGE_ALLOW", "")
-    out = set()
-    for h in raw.split(","):
-        h = h.strip().lower()
-        if h:
-            out.add(h)
-            # phone numbers arrive in E.164; accept a digits-only variant too
-            digits = re.sub(r"\D", "", h)
-            if len(digits) >= 10:
-                out.add(digits[-10:])
-    return out
+    return {h for raw in env_store.get("IMESSAGE_ALLOW").split(",") if (h := _normalize(raw))}
 
 
 def _handle_matches(handle: str, allow: set) -> bool:
-    h = (handle or "").strip().lower()
-    if h in allow:
-        return True
-    digits = re.sub(r"\D", "", h)
-    return len(digits) >= 10 and digits[-10:] in allow
+    return _normalize(handle) in allow
 
 
 def _decode_attributed_body(blob) -> str:
@@ -272,7 +268,7 @@ def _history_for(conn, allow: set, limit: int = 12) -> list:
               JOIN handle h ON m.handle_id = h.ROWID
              WHERE lower(h.id) IN (%s) AND m.ROWID > ? ORDER BY m.ROWID DESC LIMIT ?
         """ % ",".join("?" * len(allow)),
-            (*[a.lower() for a in allow], _load_floor(), limit)).fetchall()
+            (*[a.lower() for a in allow], max(_load_floor(), int(env_store.get("IMESSAGE_START_ROW") or 0)), limit)).fetchall()
     except Exception:
         return []
     sent = notify.recent_sent()
@@ -471,7 +467,8 @@ def main():
               flush=True)
         return
 
-    last = _load_last()
+    link = env_store.get("IMESSAGE_LINK_ID")
+    last = max(_load_last(), int(env_store.get("IMESSAGE_START_ROW") or 0))
     if not last:                       # first run: start from NOW, never replay history
         last = conn.execute("SELECT COALESCE(MAX(ROWID), 0) FROM message").fetchone()[0]
         _save_last(last)
@@ -487,7 +484,16 @@ def main():
     last_user_msg = 0.0
     while True:
         try:
+            if link != env_store.get("IMESSAGE_LINK_ID"):
+                link = env_store.get("IMESSAGE_LINK_ID")
+                allow = _allowed()
+                if not allow:
+                    return
+                last = max(last, int(env_store.get("IMESSAGE_START_ROW") or 0))
+                history.clear()
             for rowid, handle, body, chat_guid, from_me in _new_messages(conn, last):
+                if link != env_store.get("IMESSAGE_LINK_ID"):
+                    break
                 last = rowid
                 _save_last(last)
                 if not _handle_matches(handle, allow):
@@ -532,6 +538,8 @@ def main():
                 if not history or history[-1]["content"] != body:
                     history.append({"role": "user", "content": body})
                 reply = _answer(body, history[:-1], f"imessage:{chat_guid}")
+                if link != env_store.get("IMESSAGE_LINK_ID"):
+                    break
                 _SENT.append(_norm(reply))      # remember BEFORE sending (it echoes fast)
                 print(f"[imessage] -> {reply[:80]}", flush=True)
                 # Every reply goes to the ONE configured destination, so answers and alerts
@@ -540,6 +548,8 @@ def main():
                 target = notify.chat_guid() or chat_guid
                 if not (target and notify.imessage_chat(reply, target)):
                     notify.imessage(reply, handle)
+            if link != env_store.get("IMESSAGE_LINK_ID"):
+                continue
             _deliver_finished_sessions()
             # Messages.app occasionally stops syncing new rows to chat.db entirely (seen
             # twice live) — the bridge then looks dead while texts pile up on the phone.
@@ -569,4 +579,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with open(os.path.join(os.path.dirname(STATE), ".imessage_bridge.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(0)
+        main()

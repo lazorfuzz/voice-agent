@@ -13,6 +13,7 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local"))
+import env_store
 import petlibro_tools as P
 
 
@@ -22,9 +23,9 @@ async def main():
     pmd5 = P.md5(pw)
     pw = None  # discard plaintext immediately
 
-    P._upsert_env("PETLIBRO_EMAIL", email)
-    P._upsert_env("PETLIBRO_PWD_MD5", pmd5)
-    P._upsert_env("PETLIBRO_COUNTRY", os.environ.get("PETLIBRO_COUNTRY", "US"))
+    env_store.upsert_env("PETLIBRO_EMAIL", email)
+    env_store.upsert_env("PETLIBRO_PWD_MD5", pmd5)
+    env_store.upsert_env("PETLIBRO_COUNTRY", os.environ.get("PETLIBRO_COUNTRY", "US"))
     # reload so petlibro_tools sees them
     os.environ["PETLIBRO_EMAIL"] = email
     os.environ["PETLIBRO_PWD_MD5"] = pmd5

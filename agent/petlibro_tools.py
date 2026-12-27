@@ -4,21 +4,21 @@ filtered). Uses the reverse-engineered PetLibro app API (api.us.petlibro.com).
 Auth: PetLibro logs in with email + MD5(password) -> a token. We store the TOKEN plus the
 MD5 HASH (not the plaintext password, which is discarded) so the session can silently
 re-login when the token expires — otherwise "feed the cat" would break whenever it lapses.
-Set up once with petlibro_auth.py.
+Link in Settings → Integrations.
 """
 import hashlib
-import json
 import logging
 import os
+import env_store
 import uuid
 
 import aiohttp
 
-_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
 BASE = "https://api.us.petlibro.com"
 _APP_SN = "c35772530d1041699c87fe62348507a8"
 
 _token = None
+_link = None
 _log = logging.getLogger(__name__)
 
 
@@ -26,14 +26,9 @@ def md5(pw: str) -> str:
     return hashlib.md5(pw.encode("utf-8")).hexdigest()
 
 
-def _upsert_env(key, value):
-    lines = open(_ENV).read().splitlines() if os.path.exists(_ENV) else []
-    if any(l.startswith(key + "=") for l in lines):
-        lines = [f"{key}={value}" if l.startswith(key + "=") else l for l in lines]
-    else:
-        lines.append(f"{key}={value}")
-    open(_ENV, "w").write("\n".join(lines) + "\n")
-    os.chmod(_ENV, 0o600)
+def _upsert_env(key, value, link):
+    if not env_store.save({key: value}, expected={"PETLIBRO_LINK_ID": link}):
+        raise RuntimeError("Feeder connection changed")
 
 
 def _tz():
@@ -57,27 +52,33 @@ async def _post(path, body, token=None):
             return await r.json()
 
 
-async def login() -> str:
-    """Log in with the stored email + password hash, cache + persist the token."""
-    global _token
-    email = os.environ["PETLIBRO_EMAIL"]
-    pmd5 = os.environ["PETLIBRO_PWD_MD5"]
-    body = {"appId": 1, "appSn": _APP_SN, "country": os.environ.get("PETLIBRO_COUNTRY", "US"),
+async def authenticate(email, pmd5, country):
+    body = {"appId": 1, "appSn": _APP_SN, "country": country,
             "email": email, "password": pmd5, "phoneBrand": "", "phoneSystemVersion": "",
             "timezone": _tz(), "thirdId": None, "type": None}
     d = await _post("/member/auth/login", body)
     if d.get("code") != 0 or not d.get("data"):
         raise RuntimeError(f"PetLibro login failed: {d.get('msg', d)}")
-    _token = d["data"]["token"]
-    _upsert_env("PETLIBRO_TOKEN", _token)
-    return _token
+    return d["data"]["token"]
+
+
+async def login():
+    global _token
+    link = env_store.get("PETLIBRO_LINK_ID")
+    token = await authenticate(env_store.get("PETLIBRO_EMAIL"), env_store.get("PETLIBRO_PWD_MD5"),
+                               env_store.get("PETLIBRO_COUNTRY", "US"))
+    _upsert_env("PETLIBRO_TOKEN", token, link)
+    _token = token
+    return token
 
 
 async def _call(path, body):
     """POST an authenticated endpoint; transparently re-login once if the token lapsed."""
-    global _token
-    if _token is None:
-        _token = os.environ.get("PETLIBRO_TOKEN") or await login()
+    global _token, _link
+    link = env_store.get("PETLIBRO_LINK_ID")
+    if _token is None or link != _link:
+        _link = link
+        _token = env_store.get("PETLIBRO_TOKEN") or await login()
     d = await _post(path, body, token=_token)
     # token-expiry / unauthorized codes -> re-login and retry once
     if d.get("code") in (1009, 1005, 401) or (d.get("msg") or "").upper() in ("TOKEN_ERROR", "NOT_LOGIN"):
@@ -98,13 +99,16 @@ async def _first():
     online/surplusGrain/battery/weight — so no separate realInfo call). PetLibro identifies
     the device by deviceSn; there is no numeric id."""
     devs = await devices()
+    selected = env_store.get("PETLIBRO_DEVICE_SN")
+    if selected:
+        return next((d for d in devs if d.get("deviceSn") == selected), None)
     return devs[0] if devs else None
 
 
 def _resilient(fn):
     async def wrap(*a, **k):
-        if not os.environ.get("PETLIBRO_EMAIL") or not os.environ.get("PETLIBRO_PWD_MD5"):
-            return "Couldn't reach the cat feeder. Run agent/petlibro_auth.py to link it."
+        if not env_store.get("PETLIBRO_EMAIL") or not env_store.get("PETLIBRO_PWD_MD5"):
+            return "Couldn't reach the cat feeder. Link it in Settings → Integrations."
         try:
             return await fn(*a, **k)
         except Exception as e:

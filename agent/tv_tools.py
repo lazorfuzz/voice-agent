@@ -3,13 +3,14 @@ via pychromecast. Connection is cached to disk (connect-by-host, ~2s) so voice s
 snappy; falls back to mDNS discovery. Fuzzy content matching via YouTube search
 (handles STT mishearings, e.g. "tempting island" -> Temptation Island)."""
 import os, re, json, time, difflib, threading, subprocess, shutil
-import time
+import env_store
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, not ~/voice-agent
 _CACHE = os.path.join(_ROOT, "tv_device.json")
 _DEBUG = os.path.join(_ROOT, "tv_debug.log")
-_REMOTE_CERT = os.path.join(_ROOT, "tv_remote_cert.pem")
-_REMOTE_KEY = os.path.join(_ROOT, "tv_remote_key.pem")
+_KEY_DIR = env_store.PATH.parent if os.getenv("RING_ENV_FILE") else _ROOT
+_REMOTE_CERT = os.path.join(_KEY_DIR, "tv_remote_cert.pem")
+_REMOTE_KEY = os.path.join(_KEY_DIR, "tv_remote_key.pem")
 _lock = threading.Lock()
 _CAST = None  # cached live connection for this process
 
@@ -50,15 +51,19 @@ def _save_cache(cc):
 def _discover_info():
     """One-time mDNS discovery to learn the TV's host/uuid; cache it to disk."""
     import pychromecast
-    ccs, browser = pychromecast.get_chromecasts(timeout=12)
+    host = env_store.get("TV_HOST")
+    ccs, browser = pychromecast.get_chromecasts(timeout=12, known_hosts=[host] if host else None)
     try:
         if not ccs:
             raise RuntimeError("no TV found on the network")
-        ci = ccs[0].cast_info
+        ci = next((c.cast_info for c in ccs if not host or c.cast_info.host == host), None)
+        if not ci:
+            raise RuntimeError("Paired TV unavailable")
         info = {"host": ci.host, "port": ci.port, "uuid": str(ci.uuid),
                 "model": ci.model_name, "name": ci.friendly_name,
                 "cast_type": ci.cast_type, "manufacturer": ci.manufacturer}
-        json.dump(info, open(_CACHE, "w"))
+        with open(_CACHE, "w") as f:
+            json.dump(info, f)
         return info
     finally:
         for c in ccs:
@@ -92,10 +97,11 @@ def _connect():
     info = None
     if os.path.exists(_CACHE):
         try:
-            info = json.load(open(_CACHE))
+            with open(_CACHE) as f:
+                info = json.load(f)
         except Exception:
             info = None
-    if info:
+    if info and info.get("host") == _remote_host():
         try:
             return _connect_host(info)
         except Exception:
@@ -110,6 +116,9 @@ def _get():
     """Cached live connection for this process, reconnecting if needed."""
     global _CAST
     with _lock:
+        if _CAST is not None and _CAST.cast_info.host != _remote_host():
+            _CAST.disconnect(blocking=False)
+            _CAST = None
         if _CAST is not None:
             try:
                 _ = _CAST.status  # cheap liveness poke
@@ -172,10 +181,14 @@ _ADB = shutil.which("adb") or "/opt/homebrew/bin/adb"
 
 
 def _remote_host() -> str:
+    host = env_store.get("TV_HOST")
+    if host or env_store.get("TV_LINK_ID"):
+        return host
     try:
-        return json.load(open(_CACHE))["host"]
+        with open(_CACHE) as f:
+            return json.load(f)["host"]
     except Exception:
-        return os.environ.get("TV_HOST", "")
+        return ""
 
 
 def _adb_addr() -> str:

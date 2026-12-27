@@ -77,11 +77,15 @@ README's *Remote access* section.
 
 ## Integrations
 
-The device integrations are opt-in and configured exactly as in the native setup
-(`agent/.env.local.example` + `onboard.py`), with their env vars added to `.env`. Caveat:
-LAN-discovery integrations (WiZ lights, Roomba, Google TV) need the `agent` container to see
-your LAN — run that service with `network_mode: host` (a compose override), since the default
-bridge network can't reach LAN multicast/broadcast.
+Open [the private setup page](http://localhost:8081) on the Docker host and choose
+**Settings → Integrations**. Compose binds this additional listener to loopback. Keep
+it private. Use `SETUP_PORT` to change the port if needed. The regular port remains
+available for the household app. Service settings persist in the shared `ring-data` volume.
+
+LAN discovery needs multicast or broadcast access from the containers. Where the bridge
+network blocks discovery, enter device addresses manually. macOS Messages, native host
+applications and Tesla’s public HTTPS key hosting require the corresponding host setup.
+The stock Linux containers do not include them.
 
 ## Common issues
 

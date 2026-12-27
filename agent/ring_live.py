@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from ring_doorbell.exceptions import AuthenticationError, Requires2FAError
 from ring_doorbell.webrtcstream import RingWebRtcMessage
 
+import integration_web
 import ring_account
 import ring_auth
 import ring_tools
@@ -37,7 +38,11 @@ async def _browser(request, handler):
         raise web.HTTPForbidden()
     if (request.path == "/live/ws" or request.method == "POST") and not origin:
         raise web.HTTPForbidden()
-    if request.method != "OPTIONS" and request.path != "/live/ws" and request.headers.get("X-Kronik") != "cameras":
+    setup = request.path.startswith("/live/integrations")
+    callback = request.method == "GET" and request.path == integration_web.CALLBACK
+    header = "integrations" if setup else "cameras"
+    if (request.method != "OPTIONS" and request.path != "/live/ws" and not callback
+            and request.headers.get("X-Kronik") != header):
         raise web.HTTPForbidden()
     response = await handler(request)
     if not response.prepared:
@@ -199,6 +204,7 @@ def create_app():
     app[_VIEWERS] = set()
     app[_CHANGE] = asyncio.Lock()
     app[_SIGNINS] = deque(maxlen=8)
+    integration_web.install(app, _options)
     app.add_routes([web.get("/live/cameras", _devices),
                     web.post("/live/connect", _account),
                     web.post("/live/disconnect", _account),

@@ -1,14 +1,15 @@
 """Central runtime configuration — all env-driven (agent/.env.local).
 
-Out of the box ONLY the OpenCode background-session tools are active. Each home integration is
-opt-in via an env flag (e.g. WIZ_ENABLED=true), which `python agent/onboard.py <name>` sets for
-you after linking the integration. Generic identity + device display names also live here so the
+Settings → Integrations enables tools via an environment flag such as WIZ_ENABLED=true.
+Generic identity + device display names also live here so the
 project ships with no personal/home-specific constants baked into prompts or responses.
 
 Everything is read LAZILY (via functions), NOT as import-time constants, because some callers
 import this module before their .env.local is loaded — reading at call time avoids stale defaults.
 """
 import os
+
+import env_store
 
 # Repo root = the directory above agent/, derived from THIS file — never a hardcoded
 # ~/voice-agent and never cwd. Lets the whole stack run from a clone in any directory
@@ -17,7 +18,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _flag(key: str) -> bool:
-    return os.environ.get(key, "").strip().lower() in ("1", "true", "yes", "on")
+    return env_store.get(key).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _name(key: str, default: str) -> str:
