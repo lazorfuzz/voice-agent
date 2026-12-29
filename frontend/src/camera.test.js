@@ -18,10 +18,12 @@ test('recognize MJPEG paths and leave query strings and ordinary streams alone',
   assert.equal(streamFormat('https://example.org/demo.mp4?filename=still.mjpeg'), 'video')
 })
 
-test('editing a saved link preserves the order of other cameras', () => {
+test('edits preserve other cameras and reject stale changes to the same camera', () => {
   const first = { id: '1', name: 'Desk' }, second = { id: '2', name: 'Room' }
   const edited = { ...first, name: 'Office' }
   const links = updateLinks([first], null, second)
   assert.deepEqual(updateLinks(links, first, edited), [edited, second])
   assert.deepEqual(updateLinks(links, first, null), [second])
+  assert.throws(() => updateLinks([second], first, edited))
+  assert.throws(() => updateLinks([edited, second], first, null))
 })

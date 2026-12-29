@@ -47,6 +47,7 @@
   background:var(--paper);box-shadow:0 12px 48px #081f2f66;border:1px solid var(--edge)}
 .cameraBar,.switchCamera,.cameraRecovery{display:flex;align-items:center}
 .cameraBar{background:linear-gradient(110deg,#f6b58912,#fff0)}
+.cameraBar small{color:var(--accent);font-size:13px}
 .cameraRecovery{gap:20px}
 .cameraRecovery .linkBtn{min-height:40px}
 .camera .viewFrame [role=alert]{background:radial-gradient(ellipse at 50% 30%,#352835,#15151b)}
@@ -64,6 +65,8 @@
 .viewFrame>div{display:flex;align-items:center;justify-content:center;flex-direction:column;position:absolute;inset:0;
   gap:8px;background:#101015;color:var(--muted);font-size:14px;text-align:center;padding:12px}
 .viewFrame [role=status]{pointer-events:none}
+.viewFrame .cameraEnded{background:#10101599}
+.cameraEnded .linkBtn{min-height:44px;padding:0 16px;border-radius:24px;background:#19191feb}
 .viewFrame .leaveFullscreen{display:none}
 .viewFrame:fullscreen{max-height:none}
 .viewFrame:fullscreen .leaveFullscreen{position:absolute;display:flex;top:16px;right:16px;z-index:1;background:#19191fa8}

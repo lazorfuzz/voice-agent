@@ -1511,22 +1511,8 @@ async def entry(ctx: agents.JobContext):
     stt = ctx.proc.userdata["stt"]
     if hasattr(stt, "set_persona"):
         stt.set_persona(persona["label"])
-    # Ambient speaker gate: if any voices are enrolled, only they can wake/talk to the
-    # agent (unenrolled voices are dropped at STT). Off in normal mode or if nobody's
-    # enrolled. The STT instance is reused across jobs, so set/clear every session.
-    if hasattr(stt, "set_speaker_gate"):
-        gate = None
-        if ambient:
-            try:
-                import speaker_id
-                gate = speaker_id.load_signatures() or None
-                if gate:
-                    _audio_log.info("ambient speaker gate ON — enrolled: %s", list(gate.keys()))
-                else:
-                    _audio_log.info("ambient speaker gate OFF — no voices enrolled (responds to anyone)")
-            except Exception:
-                gate = None
-        stt.set_speaker_gate(gate)
+    # Workers are reused. Reset ambient verification for every call.
+    stt.ambient = ambient
 
     # Named so the agent_state handler can gate its audio during thinking/speaking
     # (SoulX inference then is pure GPU contention against LLM prefill + TTS).

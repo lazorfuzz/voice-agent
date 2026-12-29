@@ -3,7 +3,7 @@ import {
   ArrowLeft, ChevronRight, CirclePlay, Link2, LoaderCircle, Pencil, Plus, RefreshCw,
   ShieldCheck, Video, X, ChevronDown, Trash2, Scan, Eye, EyeOff, Search, Check, VideoOff, Minimize2,
 } from 'lucide-react'
-import { cameraUrl, openRing, ringRequest, savedLinks, saveLinks, streamFormat, updateLinks } from './camera.js'
+import { cameraLinksKey, cameraUrl, openRing, ringRequest, savedLinks, saveLink, streamFormat } from './camera.js'
 import './cameras.css'
 
 function RingForm({ done, back, descriptions }) {
@@ -124,7 +124,12 @@ export default function Cameras({ view, playing, stop }) {
   }
   useEffect(() => {
     refresh()
-    return () => request.current?.abort()
+    const sync = e => { if (!e.key || e.key === cameraLinksKey) setLinks(savedLinks()) }
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener('storage', sync)
+      request.current?.abort()
+    }
   }, [])
 
   useEffect(() => {
@@ -145,10 +150,8 @@ export default function Cameras({ view, playing, stop }) {
   const back = () => { setForm(null); setError('') }
   const matches = camera => camera.name.toLowerCase().includes(query.trim().toLowerCase())
   const change = (camera) => {
-    const next = updateLinks(links, form.camera, camera)
-    try { saveLinks(next) }
-    catch { setError('Allow browser storage to save camera links.'); return }
-    setLinks(next)
+    try { setLinks(saveLink(form.camera, camera)) }
+    catch (err) { setError(err.message); return }
     if (!camera || !matches(camera)) setQuery('')
     const active = form.camera && playing?.id === form.camera.id
     if (!camera && active) stop()
@@ -188,7 +191,7 @@ export default function Cameras({ view, playing, stop }) {
       {filtered.map(c => {
         const selected = playing?.id === c.id
         return <div key={c.id} ref={selected ? selectedRow : null} className={'cameraRow' + (selected ? ' selected' : '')}>
-          <button className="cameraChoice" aria-current={selected || undefined} onClick={() => view(selected ? playing : c)}>
+          <button className="cameraChoice" aria-current={selected || undefined} onClick={() => view(c)}>
             <span className="lens">{selected ? <Check /> : <CirclePlay />}</span>
             <span><strong>{c.name}</strong><small>{c.type === 'ring' ? 'Ring' : c.type === 'mjpeg' ? 'MJPEG' : 'Video link'}
               {counts.get(c.name) > 1 && ' · ' + (c.type === 'ring' ? c.id : new URL(c.url).hostname)}
@@ -233,45 +236,63 @@ export function Viewer({ camera, choose, stop }) {
   const media = useRef(null)
   const frame = useRef(null)
   const [attempt, setAttempt] = useState(0)
-  const [ready, setReady] = useState(false)
+  const [status, setStatus] = useState('Connecting…')
   const [error, setError] = useState('')
   const image = camera.type === 'mjpeg'
   useEffect(() => {
-    setReady(false)
     setError('')
     const el = media.current
-    const timer = setTimeout(() => fail('No video yet. Check the camera or stream link.'), 25000)
-    let close
+    const events = new AbortController()
+    let close, timer
+    function wait(label) {
+      clearTimeout(timer)
+      timer = setTimeout(() => fail('No video yet. Check the camera or stream link.'), 25000)
+      setStatus(label)
+    }
+    function show(label) { clearTimeout(timer); setStatus(label) }
     function fail(message) {
       cleanup()
       setError(message)
     }
-    function loaded() { clearTimeout(timer); setReady(true) }
-    function failed() { fail('This stream couldn’t play. Check the link and format.') }
-    el.addEventListener(image ? 'load' : 'playing', loaded)
-    el.addEventListener('error', failed)
+    function listen(name, handler, once = false) {
+      el.addEventListener(name, handler, {signal:events.signal, once})
+    }
+    wait('Connecting…')
+    listen('error', () => fail('This stream couldn’t play. Check the link and format.'))
+    listen(image ? 'load' : 'playing', () => show('Live'))
+    if (!image) {
+      // If autoplay is blocked, leave the native play controls accessible.
+      listen('canplay', () => {
+        if (el.paused) show('Paused')
+      }, true)
+      listen('pause', () => show(el.ended ? 'Ended' : 'Paused'))
+      listen('ended', () => show('Ended'))
+      listen('waiting', () => { if (!el.paused) wait('Buffering…') })
+    }
     if (camera.type === 'ring') {
       try { close = openRing(camera.id, el, fail) }
       catch { fail('This browser couldn’t connect to Ring.') }
     } else el.src = camera.url
     function cleanup() {
+      events.abort()
       clearTimeout(timer)
-      el.removeEventListener(image ? 'load' : 'playing', loaded)
-      el.removeEventListener('error', failed)
       close?.()
       el.removeAttribute('src')
       if (!image) el.load()
     }
     return cleanup
-  }, [attempt, camera, image])
+  }, [attempt, camera.id, camera.type, camera.url, image])
+
+  const ready = status === 'Live' && !error
 
   return <section className="camera" aria-label="Camera viewer">
     <div className="cameraBar">
-      <button className="switchCamera" onClick={choose} aria-label="Switch camera">
-        <span className={'lensDot' + (ready && !error ? ' on' : '')} />
+      <button className="switchCamera" onClick={choose} aria-label="Switch camera" title={camera.name}>
+        <span className={'lensDot' + (ready ? ' on' : '')} />
         <strong>{camera.name}</strong><ChevronDown />
       </button>
-      {image && document.fullscreenEnabled && ready && !error && <button className="circle" aria-label="Full screen"
+      {!error && !ready && status !== 'Connecting…' && <small role="status">{status}</small>}
+      {image && document.fullscreenEnabled && ready && <button className="circle" aria-label="Full screen"
         onClick={() => frame.current.requestFullscreen().catch(() => {})}><Scan /></button>}
       <button className="circle" onClick={stop} aria-label="Close live view"><X /></button>
     </div>
@@ -285,7 +306,9 @@ export function Viewer({ camera, choose, stop }) {
           <button className="linkBtn" onClick={() => setAttempt(n => n + 1)}><RefreshCw />Try again</button>
           <button className="linkBtn" onClick={choose}>Choose another</button>
         </div>
-      </div> : !ready && <div role="status"><LoaderCircle className="camWait" />Connecting…</div>}
+      </div> : status === 'Ended' ? <div className="cameraEnded">
+        <button className="linkBtn" onClick={() => setAttempt(n => n + 1)}><CirclePlay />Replay</button>
+      </div> : status === 'Connecting…' && <div role="status"><LoaderCircle className="camWait" />Connecting…</div>}
     </div>
   </section>
 }

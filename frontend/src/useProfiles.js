@@ -12,11 +12,13 @@ function usePreference(key, fallback) {
   return [value, setValue]
 }
 
+class SettingsError extends Error {}
+
 async function settings(path, options) {
-  const res = await request(path, options)
-  if (res.status === 401) throw new Error('Sign in again to change settings.')
+  const res = await request(path, {cache:'no-store', signal:AbortSignal.timeout(15000), ...options})
+  if (res.status === 401) throw new SettingsError('Sign in again to change settings.')
   const data = await res.json()
-  if (!res.ok) throw new Error((res.status === 400 && data.error) || 'Couldn’t update settings. Try again.')
+  if (!res.ok) throw new SettingsError((res.status === 400 && data.error) || 'Couldn’t update settings. Try again.')
   return data
 }
 
@@ -106,10 +108,12 @@ async function sample(signal, setLabel, deviceId) {
 
 function useSpeakers(deviceId) {
   const recording = useRef(null)
+  const loading = useRef(null)
   const [speakers, setSpeakers] = useState(null)
   const [enrollLabel, setLabel] = useState('')
   const [enrollError, setError] = useState('')
   const cancelEnrollment = useCallback(() => {
+    loading.current = null
     recording.current?.abort()
     recording.current = null
     setLabel('')
@@ -117,21 +121,21 @@ function useSpeakers(deviceId) {
   }, [])
 
   const loadSpeakers = useCallback(async () => {
+    if (recording.current) return
+    const attempt = Symbol()
+    loading.current = attempt
     setError('')
     try {
       const { speakers } = await settings('/enrolled')
-      setSpeakers(speakers)
-    } catch { setError('Couldn’t load allowed speakers.') }
+      if (loading.current === attempt) setSpeakers(speakers)
+    } catch (e) {
+      if (loading.current === attempt) setError(e instanceof SettingsError ? e.message : 'Couldn’t load allowed speakers.')
+    }
   }, [])
-
-  useEffect(() => {
-    loadSpeakers()
-    window.addEventListener('online', loadSpeakers)
-    return () => window.removeEventListener('online', loadSpeakers)
-  }, [loadSpeakers])
 
   async function enrollVoice(name) {
     if (!name.trim() || recording.current) return false
+    loading.current = null
     const attempt = new AbortController()
     recording.current = attempt
     setError('')
@@ -147,10 +151,11 @@ function useSpeakers(deviceId) {
       setSpeakers(data.speakers)
       return true
     } catch (e) {
-      if (!attempt.signal.aborted) setError(e.name === 'NotAllowedError'
-        ? 'Allow microphone access to record your voice.'
-        : e.name === 'AbortError' ? 'Recording stopped. Keep this tab open while you record.'
-        : 'Couldn’t save this voice. Check the microphone and try again.')
+      if (attempt.signal.aborted) return false
+      if (e instanceof SettingsError) setError(e.message)
+      else if (e.name === 'NotAllowedError') setError('Allow microphone access to record your voice.')
+      else if (e.name === 'AbortError') setError('Recording stopped. Keep this tab open while you record.')
+      else setError('Couldn’t save this voice. Check your microphone and connection.')
       return false
     } finally {
       if (attempt === recording.current) { recording.current = null; setLabel('') }
@@ -158,6 +163,7 @@ function useSpeakers(deviceId) {
   }
 
   async function deleteSpeaker(name) {
+    loading.current = null
     setError('')
     try {
       const data = await settings('/enroll?name=' + encodeURIComponent(name), { method:'DELETE' })
@@ -183,35 +189,48 @@ export function useProfiles(deviceId) {
   const preview = usePreview()
   const speakers = useSpeakers(deviceId)
 
-  useEffect(() => {
-    function load() {
-      settings('/personas').then(({ personas }) => {
-        setPersonaList(personas)
-        setPersona(key => personas.some(p => p.key === key) ? key : 'kronik')
-      }).catch(() => {})
-      settings('/voices').then(data => setVoices(data.voices)).catch(() => {})
+  const [profileError, setProfileError] = useState('')
+  const loading = useRef(null)
+  const loadProfiles = useCallback(async () => {
+    const attempt = Symbol()
+    loading.current = attempt
+    setProfileError('')
+    try {
+      const { personas } = await settings('/personas')
+      if (loading.current !== attempt) return
+      setPersonaList(personas)
+      setPersona(key => personas.some(p => p.key === key) ? key : 'kronik')
+      const data = await settings('/voices')
+      if (loading.current === attempt) setVoices(data.voices)
+    } catch (e) {
+      if (loading.current === attempt) setProfileError(e instanceof SettingsError ? e.message : 'Couldn’t load personas and voices.')
     }
-    load()
-    window.addEventListener('online', load)
-    return () => window.removeEventListener('online', load)
   }, [setPersona])
+
+  useEffect(() => {
+    loadProfiles()
+    window.addEventListener('online', loadProfiles)
+    return () => window.removeEventListener('online', loadProfiles)
+  }, [loadProfiles])
 
   async function savePersona(fields) {
     const { persona } = await settings('/personas', {
       method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(fields),
     })
+    loading.current = null
     setPersonaList(list => [...list.filter(p => p.key !== persona.key), persona])
     return persona
   }
 
   async function deletePersona(key) {
     await settings('/personas?key=' + encodeURIComponent(key), { method:'DELETE' })
+    loading.current = null
     setPersonaList(list => list.filter(p => p.key !== key))
     if (persona === key) setPersona('kronik')
   }
 
   return {
-    persona, setPersona, personaList, voices, savePersona, deletePersona,
+    persona, setPersona, personaList, voices, savePersona, deletePersona, profileError, loadProfiles,
     ambient: ambient === '1', setAmbient: value => saveAmbient(value ? '1' : '0'),
     ...preview, ...speakers,
   }

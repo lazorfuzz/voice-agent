@@ -1,5 +1,5 @@
 // Direct links stay on this browser. Never proxy arbitrary camera URLs through Kronik.
-const STORAGE = 'kronik.cameraLinks.v1'
+export const cameraLinksKey = 'kronik.cameraLinks.v1'
 
 export function cameraUrl(value, secure = true) {
   let url
@@ -17,16 +17,20 @@ export function streamFormat(value) {
   return /\.(?:mjpeg|mjpg)$/i.test(value.split(/[?#]/)[0]) ? 'mjpeg' : 'video'
 }
 
-// An edit should retain its place in the switcher.
+// Apply an edit to the latest saved list, preserving unrelated changes in other tabs.
 export function updateLinks(links, original, camera) {
   if (!original) return [...links, camera]
+  const saved = links.find(c => c.id === original.id)
+  if (!saved || saved.name !== original.name || saved.type !== original.type || saved.url !== original.url) {
+    throw new Error('This camera changed in another tab. Go back to All cameras to see the latest list.')
+  }
   if (!camera) return links.filter(c => c.id !== original.id)
   return links.map(c => c.id === original.id ? camera : c)
 }
 
 export function savedLinks() {
   try {
-    const links = JSON.parse(localStorage.getItem(STORAGE) || '[]')
+    const links = JSON.parse(localStorage.getItem(cameraLinksKey) || '[]')
     return links.filter(c => {
       if (!c?.id || typeof c.name !== 'string' || !['video', 'mjpeg'].includes(c.type)) return false
       try { return cameraUrl(c.url, location.protocol === 'https:') === c.url }
@@ -35,8 +39,11 @@ export function savedLinks() {
   } catch { return [] }
 }
 
-export function saveLinks(links) {
-  localStorage.setItem(STORAGE, JSON.stringify(links))
+export function saveLink(original, camera) {
+  const links = updateLinks(savedLinks(), original, camera)
+  try { localStorage.setItem(cameraLinksKey, JSON.stringify(links)) }
+  catch { throw new Error('Allow browser storage to save camera links.') }
+  return links
 }
 
 function endpoint(path) {

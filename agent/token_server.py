@@ -240,11 +240,14 @@ class TokenHandler(BaseHTTPRequestHandler):
     def _handle_enroll(self):
         """Accept an audio recording + name, compute a voice embedding, store it. The
         browser sends webm/opus (or wav); ffmpeg decodes to 16k mono."""
+        import shutil
         import subprocess
         import tempfile
         import speaker_id
         try:
-            name = parse_qs(urlparse(self.path).query).get("name", ["me"])[0]
+            name = parse_qs(urlparse(self.path).query).get("name", [""])[0].strip()
+            if not any(c.isalnum() for c in name) or len(name.encode()) > 180:
+                return self._send_response(400, {"error": "Use a short speaker name with a letter or number."})
             length = int(self.headers.get("Content-Length", 0))
             raw = self.rfile.read(length)
             if not raw:
@@ -252,17 +255,22 @@ class TokenHandler(BaseHTTPRequestHandler):
             with tempfile.NamedTemporaryFile(suffix=".bin") as fin, \
                     tempfile.NamedTemporaryFile(suffix=".wav") as fout:
                 fin.write(raw); fin.flush()
-                subprocess.run(
-                    ["/opt/homebrew/bin/ffmpeg", "-y", "-i", fin.name,
-                     "-ar", "16000", "-ac", "1", "-f", "wav", fout.name],
+                result = subprocess.run(
+                    [shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg",
+                     "-nostdin", "-y", "-protocol_whitelist", "file", "-i", fin.name,
+                     "-t", "10", "-ar", "16000", "-ac", "1", "-f", "wav", fout.name],
                     capture_output=True, timeout=30)
+                if result.returncode:
+                    return self._send_response(400, {"error": "Couldn’t read this recording. Try recording again."})
                 import soundfile as sf
                 import numpy as np
                 wav, _ = sf.read(fout.name, dtype="float32")
                 if wav.ndim > 1:
                     wav = wav.mean(axis=1)
             if len(wav) < speaker_id.MIN_SAMPLES_16K:
-                return self._send_response(400, {"error": "recording too short (need ~2s)"})
+                return self._send_response(400, {"error": "The recording was too short. Speak for six seconds."})
+            if float(np.max(np.abs(wav))) < 0.006:
+                return self._send_response(400, {"error": "The recording was silent. Check your microphone and try again."})
             saved = speaker_id.enroll(name, np.asarray(wav, dtype=np.float32))
             self._send_response(200, {"enrolled": saved, "speakers": speaker_id.enrolled_names()})
         except Exception as e:

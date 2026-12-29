@@ -3,8 +3,15 @@ import { ChevronRight, Mic, Pencil, Play, Plus, Square, Trash2, Video, X } from 
 import SkylinePicker from './SkylinePicker.jsx'
 import './preferences.css'
 
+function ProfileError({ r }) {
+  return r.profileError && <p className="formErr" role="alert">{r.profileError}{' '}
+    <button type="button" className="linkBtn" onClick={r.loadProfiles}>Retry</button>
+  </p>
+}
+
 function PersonaEditor({ r, persona, close }) {
-  const [voice, setVoice] = useState(persona.voice || r.voices[0] || '')
+  const [selected, setVoice] = useState(persona.voice)
+  const voice = selected || r.voices[0] || ''
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const playing = voice && r.previewingVoice === voice
@@ -47,7 +54,9 @@ function PersonaEditor({ r, persona, close }) {
         <div className="voiceSample">
           <select id="personaVoice" className="fieldSelect" required value={voice}
             onChange={e => { r.stopPreview(); setVoice(e.target.value) }}>
-            {!voice && <option value="">{r.voices.length ? 'Choose a voice' : 'No voices available'}</option>}
+            {!r.voices.includes(voice) && <option value="" disabled>
+              {r.profileError ? 'Voices unavailable' : r.voices.length ? 'Choose a voice' : 'Loading voices…'}
+            </option>}
             {r.voices.map(v => <option key={v} value={v}>{v.replaceAll('_', ' ')}</option>)}
           </select>
           <button type="button" className="previewBtn" disabled={!voice || !r.voices.length}
@@ -56,6 +65,7 @@ function PersonaEditor({ r, persona, close }) {
           </button>
         </div>
         {r.previewError && <p role="alert" className="formErr">{r.previewError}</p>}
+        <ProfileError r={r} />
       </div>
       {error && <p role="alert" className="formErr">{error}</p>}
       <div className="prefActions">
@@ -90,7 +100,14 @@ function ConfirmRemoval({ question, action, cancel, remove }) {
 function Speakers({ r, who }) {
   const [adding, setAdding] = useState(false)
   const [remove, setRemove] = useState('')
-  useEffect(() => r.cancelEnrollment, [r.cancelEnrollment])
+  useEffect(() => {
+    r.loadSpeakers()
+    window.addEventListener('online', r.loadSpeakers)
+    return () => {
+      window.removeEventListener('online', r.loadSpeakers)
+      r.cancelEnrollment()
+    }
+  }, [r.loadSpeakers, r.cancelEnrollment])
   if (!r.speakersReady) return <p className="fieldHint" role="status">
     {r.enrollError ? <>{r.enrollError} <button className="linkBtn" onClick={r.loadSpeakers}>Retry</button></> : 'Loading allowed speakers…'}
   </p>
@@ -102,7 +119,8 @@ function Speakers({ r, who }) {
   return <div className="prefField speakers">
     <div className="fieldTop">
       <span className="fieldLabel">Allowed speakers</span>
-      {!adding && !remove && <button className="linkBtn" onClick={() => setAdding(true)}><Plus />Enroll</button>}
+      {!adding && !remove && !r.connected && !r.connecting &&
+        <button className="linkBtn" onClick={() => setAdding(true)}><Plus />Enroll</button>}
     </div>
     {adding ? <form className="enrollForm" onSubmit={enroll}>
       <label>Speaker name
@@ -120,7 +138,8 @@ function Speakers({ r, who }) {
       remove={async () => { if (await r.deleteSpeaker(remove)) setRemove('') }} /> : <>
       <p className="fieldHint">{r.enrolled.length
         ? `Only these voices can wake ${who}.`
-        : `Anyone can wake ${who} until you enroll a voice.`}</p>
+        : `Anyone can wake ${who} until you enroll a voice.`}
+        {(r.connected || r.connecting) && ' End the call to record a new voice.'}</p>
       {!!r.enrolled.length && <div className="chips">
         {r.enrolled.map(n => <button className="chip" key={n} aria-label={'Remove ' + n} onClick={() => setRemove(n)}>
           {n}<X /></button>)}
@@ -153,6 +172,7 @@ export default function Preferences({ r, who, close, cameras, children }) {
           </optgroup>
         })}
       </select>
+      <ProfileError r={r} />
       {current && !current.builtin && !inCall && (deleting
         ? <ConfirmRemoval question={`Delete “${current.label}” for everyone?`} action="Delete persona"
           cancel={() => setDeleting(false)} remove={async () => { await r.deletePersona(current.key); setDeleting(false) }} />

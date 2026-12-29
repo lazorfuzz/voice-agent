@@ -45,7 +45,11 @@ export function useConversation({ persona, personaList }) {
         signal: AbortSignal.timeout(120_000),
         body: JSON.stringify({ messages: historyFor(messages, text), persona }),
       })
-      if (response.status === 401) { error = 'Sign in again to continue.'; return }
+      if (response.status === 401) {
+        error = 'Your session expired.'
+        update({ signedOut: true })
+        return
+      }
       if (!response.ok || !await readReply(response.body, event => {
         if (event.type === 'tool') {
           activity = activityLabel(event.name)

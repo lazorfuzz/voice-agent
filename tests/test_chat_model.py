@@ -99,7 +99,48 @@ class ChatRouting(unittest.TestCase):
         self.tool.return_value = "On it — I'm looking into that now."
         job = call("run_agent", name="jazz", task="Research early jazz")
         with patch.object(chat, "_llm", return_value={"tool_calls": [job]}) as llm:
-            events = list(chat.run_chat([{"role": "user", "content": "Research early jazz"}]))
+            events = list(chat.run_chat([
+                {"role": "user", "content": "Research blues"},
+                {"role": "assistant", "content": self.tool.return_value},
+                {"role": "user", "content": "Research early jazz"},
+            ]))
         llm.assert_called_once()
         self.tool.assert_called_once()
         self.assertEqual(events[-1]["type"], "done")
+
+    def test_feed_retry_cannot_dispense_again_or_hide_the_receipt(self):
+        for portions in (1, 2):
+            with self.subTest(portions=portions), patch.object(chat, "_llm", side_effect=[
+                {"tool_calls": [call("feed_cat")]},
+                {"tool_calls": [call("feed_cat", portions=portions)]},
+                TimeoutError(),
+            ]):
+                self.tool.reset_mock()
+                self.tool.return_value = "Fed the cat — dispensed 2 portions."
+                events = list(chat.run_chat([{"role": "user", "content": "Feed the cat"}]))
+                self.tool.assert_called_once()
+                self.assertEqual("".join(e.get("text", "") for e in events), self.tool.return_value)
+                self.assertEqual(events[-1]["type"], "done")
+
+    def test_conflicting_feed_amounts_reject_the_whole_batch(self):
+        with patch.object(chat, "_llm", return_value={"tool_calls": [
+            call("feed_cat"), call("feed_cat", portions=3),
+        ]}):
+            list(chat.run_chat([{"role": "user", "content": "Feed the cat"}]))
+        self.tool.assert_not_called()
+
+    def test_unconfirmed_feed_cannot_be_reported_as_success(self):
+        self.tool.return_value = "Couldn't confirm the feeding. Check the feeder history before feeding again."
+        with patch.object(chat, "_llm", side_effect=[
+            {"tool_calls": [call("feed_cat")]}, {"content": "Done."},
+        ]):
+            events = list(chat.run_chat([{"role": "user", "content": "Feed the cat"}]))
+        self.assertEqual("".join(e.get("text", "") for e in events), self.tool.return_value)
+
+    def test_missing_current_request_cannot_replay_history(self):
+        with patch.object(chat, "_llm") as model:
+            events = list(chat.run_chat([
+                {"role": "user", "content": "Feed the cat"}, {"role": "user", "content": " "},
+            ]))
+        model.assert_not_called()
+        self.assertEqual(events[-1]["type"], "error")

@@ -11,7 +11,9 @@ The RUNNER (python automations.py run, started by run_all.sh) ticks every 30s, f
 automations at their scheduled times, and once each night
 spawns dream.py — the nightly job that mines the day's conversations for new automations.
 """
+from calendar import monthrange
 import fcntl
+from functools import lru_cache
 import json
 import os
 import subprocess
@@ -39,54 +41,62 @@ AUTOMATION_LIGHT_RETRIES = 3      # spaced 2s, 4s, 6s — see wiz_tools.control
 CRON_GRACE_MIN = 10        # fire a missed occurrence up to this late (runner restart, sleep)
 
 
-def _cron_field(spec: str, value: int, lo: int, hi: int) -> bool:
-    """Match one cron field: * , ranges a-b, steps */n or a-b/n, and lists of those."""
+def _cron_field(spec: str, lo: int, hi: int):
+    """Parse a whole field. An empty list entry must never turn into a wildcard."""
+    values = set()
     for part in spec.split(","):
-        part = part.strip()
-        step = 1
-        if "/" in part:
-            part, _, st = part.partition("/")
-            if not st.isdigit() or int(st) < 1:
-                return False
-            step = int(st)
-        if part in ("*", ""):
+        match = re.fullmatch(r"(\*|[0-9]{1,2}(?:-[0-9]{1,2})?)(?:/([0-9]{1,2}))?", part)
+        if not match:
+            return None
+        span, step = match.groups()
+        if span == "*":
             start, end = lo, hi
-        elif "-" in part.lstrip("-"):
-            a, _, b = part.partition("-")
-            if not (a.isdigit() and b.isdigit()):
-                return False
-            start, end = int(a), int(b)
-        elif part.isdigit():
-            start = end = int(part)
+        elif "-" in span:
+            start, end = map(int, span.split("-"))
+        elif step is None:
+            start = end = int(span)
         else:
-            return False
-        if start > end or start < lo or end > hi:
-            return False
-        if start <= value <= end and (value - start) % step == 0:
-            return True
-    return False
+            return None
+        step = int(step or 1)
+        if not lo <= start <= end <= hi or not step:
+            return None
+        values.update(range(start, end + 1, step))
+    return frozenset(values)
+
+
+@lru_cache(maxsize=64)
+def _parse_cron(expr):
+    fields = expr.split()
+    if len(fields) != 5:
+        return None
+    limits = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+    parsed = tuple(_cron_field(field, *bounds) for field, bounds in zip(fields, limits))
+    if not all(parsed):
+        return None
+    _, _, days, months, _ = parsed
+    # A restricted weekday can independently match. Otherwise at least one
+    # date must exist, allowing Feb 29 in leap years.
+    if fields[4] == "*" and all(min(days) > monthrange(2000, m)[1] for m in months):
+        return None
+    return parsed
 
 
 def cron_matches(expr: str, tm) -> bool:
-    """True if a 5-field cron (min hour day-of-month month day-of-week) matches `tm`.
+    """Cron matches either day-of-month or weekday when both are restricted."""
+    parsed = _parse_cron(expr or "")
+    if not parsed:
+        return False
+    minutes, hours, days, months, weekdays = parsed
+    if tm.tm_min not in minutes or tm.tm_hour not in hours or tm.tm_mon not in months:
+        return False
+    day = tm.tm_mday in days
+    weekday = (tm.tm_wday + 1) % 7 in weekdays     # Python Mon=0 -> cron Sun=0
+    _, _, dom, _, dow = expr.split()
+    return (day or weekday) if dom != "*" and dow != "*" else (day and weekday)
 
-    Day-of-month and day-of-week are OR'd when BOTH are restricted, which is what cron
-    itself does — "0 9 1 * 1" means the 1st OR any Monday, not their intersection.
-    """
-    f = (expr or "").split()
-    if len(f) != 5:
-        return False
-    mn, hr, dom, mon, dow = f
-    if not (_cron_field(mn, tm.tm_min, 0, 59) and _cron_field(hr, tm.tm_hour, 0, 23)
-            and _cron_field(mon, tm.tm_mon, 1, 12)):
-        return False
-    dom_r, dow_r = dom.strip() != "*", dow.strip() != "*"
-    wd = (tm.tm_wday + 1) % 7                     # python Mon=0 -> cron Sun=0
-    dom_ok = _cron_field(dom, tm.tm_mday, 1, 31)
-    dow_ok = _cron_field(dow, wd, 0, 6)
-    if dom_r and dow_r:
-        return dom_ok or dow_ok
-    return (dom_ok if dom_r else True) and (dow_ok if dow_r else True)
+
+_INVALID_CRON = ("(internal: invalid cron. Use a valid date and five numeric fields "
+                 "'minute hour day month weekday' (Sunday=0), e.g. '0 9 1 11 *'. Nothing was saved.)")
 
 
 def _schedule_of(a: dict) -> str:
@@ -98,16 +108,17 @@ def describe_schedule(a: dict) -> str:
     cron = _schedule_of(a)
     mn, hr, dom, mon, dow = cron.split()
     if (mn.isdigit() and hr.isdigit()) and dom == "*" and mon == "*" and dow == "*":
-        return f"daily at {int(hr):02d}:{int(mn):02d}"
-    if mn.isdigit() and hr.isdigit() and dom.isdigit() and mon.isdigit():
+        frequency = "once" if a.get("once") else "daily"
+        return f"{frequency} at {int(hr):02d}:{int(mn):02d}"
+    if mn.isdigit() and hr.isdigit() and dom.isdigit() and mon.isdigit() and dow == "*":
         return (f"on {int(mon):02d}-{int(dom):02d} at {int(hr):02d}:{int(mn):02d}"
                 + (" (once)" if a.get("once") else ""))
-    return f"cron '{cron}'"
+    return f"cron '{cron}'" + (" (once)" if a.get("once") else "")
 
 
 def _norm(name: str) -> str:
     """Fuzzy name key: models emit 'morning-brief' / 'Morning Brief' for 'morning brief'."""
-    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+    return re.sub(r"[\W_]+", " ", (name or "").casefold()).strip()
 
 # Device actions the runner may execute unattended. Maps tool name -> callable(args) -> str.
 # Two tiers:
@@ -294,17 +305,23 @@ def add(name: str, kind: str, cron: str, spec: dict, created_by: str = "user",
         if error:
             return error
     cron = (cron or "").strip()
-    if len(cron.split()) != 5:
-        return ("(internal: cron needs 5 fields — 'min hour day-of-month month day-of-week', "
-                "e.g. '0 9 1 11 *' for Nov 1 at 09:00)")
+    if not _parse_cron(cron):
+        return _INVALID_CRON
+    if not _norm(name):
+        return "(internal: give the automation a name with letters or numbers)"
     with _flocked():
         items = _read()
-        items = [a for a in items if _norm(a["name"]) != _norm(name)]
+        existing = next((a for a in items if _norm(a["name"]) == _norm(name)), None)
+        if existing:
+            if created_by == "dream":
+                return "(internal: an automation with this name already exists)"
+            items.remove(existing)
         if len(items) >= MAX_AUTOMATIONS:
             return f"(internal: automation limit of {MAX_AUTOMATIONS} reached — delete one first)"
         row = {"id": uuid.uuid4().hex[:8], "name": name, "kind": kind, "cron": cron,
                "spec": spec, "enabled": bool(enabled), "created_by": created_by,
-               "created_at": time.time(), "last_run_min": None, "once": bool(once)}
+               "created_at": time.time(), "once": bool(once),
+               "last_run_min": existing.get("last_run_min") if existing else None}
         items.append(row)
         _write(items)
     return f"Automation '{name}' set {describe_schedule(row)}."
@@ -316,25 +333,29 @@ def update(name: str, enabled=None, cron=None, task=None, args=None, new_name=No
     does (task for briefs, args for device actions), or rename. Only supplied fields change."""
     if cron is not None:
         cron = cron.strip()
-        if len(cron.split()) != 5:
-            return ("(internal: `cron` must be 5 fields 'min hour day-of-month month "
-                    "day-of-week' — e.g. '0 9 1 11 *' for Nov 1 at 09:00)")
+        if not _parse_cron(cron):
+            return _INVALID_CRON
     with _flocked():
         items = _read()
         a = next((x for x in items if _norm(x["name"]) == _norm(name)), None)
         if not a:
             known = ", ".join(x["name"] for x in items) or "none"
             return f"(internal: no automation named '{name}'. Existing: {known})"
+        if new_name is not None:
+            if not _norm(new_name):
+                return "(internal: give the automation a name with letters or numbers)"
+            if any(x is not a and _norm(x["name"]) == _norm(new_name) for x in items):
+                return "(internal: an automation with this name already exists)"
         changes = []
         if enabled is not None and bool(enabled) != a["enabled"]:
             a["enabled"] = bool(enabled)
             changes.append("resumed" if a["enabled"] else "paused")
         if cron is not None and cron != a.get("cron"):
             a["cron"] = cron
-            # Clear the run record: it refers to the OLD schedule, and keeping it could
-            # suppress the first occurrence of the new one.
-            a["last_run_min"] = None
             changes.append(f"rescheduled to {describe_schedule(a)}")
+        if changes and a["enabled"]:
+            # A resume or reschedule is not a request to catch up missed actions.
+            a["active_since"] = time.time()
         if task is not None and a["kind"] == "brief":
             a["spec"]["task"] = task.strip()
             changes.append("updated what it covers")
@@ -367,15 +388,20 @@ def remove(name: str) -> str:
     return f"Removed the '{name}' automation."
 
 
-def _mark_ran(auto_id: str, minute: str):
-    """Record the exact occurrence that fired ("YYYY-MM-DD HH:MM") — per-minute, because a
-    cron may legitimately fire many times a day."""
+def _claim(snapshot: dict, minute: str) -> bool:
+    """Claim exactly the due version before crossing a device or network boundary."""
     with _flocked():
         items = _read()
-        for a in items:
-            if a["id"] == auto_id:
-                a["last_run_min"] = minute
+        try:
+            index = items.index(snapshot)
+        except ValueError:
+            return False  # changed, paused, removed, or claimed by another runner
+        if snapshot.get("once"):
+            items.pop(index)
+        else:
+            items[index]["last_run_min"] = minute
         _write(items)
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -448,17 +474,18 @@ def run_due(now=None):
         if not a.get("enabled"):
             continue
         cron = _schedule_of(a)
+        active_since = a.get("active_since", a.get("created_at", 0))
         for back in range(CRON_GRACE_MIN + 1):
             t = now - back * 60
+            if t // 60 < active_since // 60:
+                break
             if not cron_matches(cron, time.localtime(t)):
                 continue
             key = time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
             if a.get("last_run_min") == key:
                 break                    # most recent occurrence already handled
-            _mark_ran(a["id"], key)      # mark FIRST: a crashy action must not refire
-            _execute(a)
-            if a.get("once"):
-                remove(a["name"])        # one-shots clean themselves up after firing
+            if _claim(a, key):
+                _execute(a)
             break
 
 

@@ -36,3 +36,13 @@ test('later turns exclude failed device requests and partial speech', () => {
   assert.deepEqual(history, [{role:'user',content:'Hi'},{role:'assistant',content:'Hello'},
     {role:'user',content:'What time is it?'}])
 })
+
+test('a long conversation only resends the context the server can use', () => {
+  const transcript = Array.from({ length: 80 }, (_, id) => ({
+    id, text: 'Line ' + id, final: true, isAgent: id % 2 === 1,
+  }))
+  const history = historyFor(transcript, 'Continue')
+  assert.equal(history.length, 24)
+  assert.equal(history[0].content, 'Line 57')
+  assert.deepEqual(history.at(-1), {role:'user', content:'Continue'})
+})

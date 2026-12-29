@@ -89,7 +89,8 @@ function Transcript({ messages, review }) {
           {m.isAgent && messages[i - 1]?.speaker !== m.speaker && <strong>{m.speaker}</strong>}
           {m.text ? <p>{m.isAgent && m.final ? <RichText text={m.text} /> : m.text}</p> : !m.final && !m.error && <p className="waiting">{m.activity || 'Thinking'}…</p>}
           {m.error && <p className="chatError" role="alert">{m.error}</p>}
-          {m.error && !m.activity && messages[i - 1]?.id === m.requestId &&
+          {m.signedOut ? <a className="linkBtn" href="/login">Sign in</a> :
+            m.error && !m.activity && messages[i - 1]?.id === m.requestId &&
             <button className="linkBtn" onClick={() => review(messages[i - 1].text)}>Edit message</button>}
         </div>
       ))}

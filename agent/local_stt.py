@@ -4,14 +4,14 @@ import os
 import re
 import types
 
-from livekit.agents import stt, utils
+from livekit.agents import stt
 from livekit import rtc
 import numpy as np
 # NOTE: mlx_whisper / parakeet_mlx are imported LAZILY (inside the classes/methods that use
 # them), NOT at module top — so this module imports cleanly on Linux/Docker where MLX is
 # absent and the faster-whisper backend is used instead.
 
-import speaker_id  # cheap import (encoder is lazy); source of truth for the gate threshold
+import speaker_id
 import config      # assistant name (for the Whisper wake-word bias prompt)
 
 # Observability for "the bot stopped hearing me": every segment VAD hands us that we
@@ -73,7 +73,33 @@ def _looks_hallucinated(text: str) -> bool:
     return False
 
 
-class LocalWhisperSTT(stt.STT):
+class _LocalSTT(stt.STT):
+    ambient = False
+
+    async def _allowed(self, data):
+        if not self.ambient:
+            return True
+        try:
+            allowed = await asyncio.to_thread(speaker_id.allows_ambient, data)
+        except Exception:
+            _stt_log.exception("STT-DROP speaker verification unavailable")
+            return False
+        if not allowed:
+            _stt_log.info("STT-DROP speaker not enrolled")
+        return allowed
+
+    async def _audio(self, buffer):
+        data = _prep_audio(buffer)
+        return data if data is not None and await self._allowed(data) else None
+
+    def _empty(self, language):
+        return stt.SpeechEvent(
+            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+            alternatives=[stt.SpeechData(text="", language=language or "en")],
+        )
+
+
+class LocalWhisperSTT(_LocalSTT):
     def __init__(self, *, model: str = "mlx-community/whisper-large-v3-turbo",
                  persona_name: str = None):
         super().__init__(
@@ -86,64 +112,16 @@ class LocalWhisperSTT(stt.STT):
         # session from the selected persona (agent.py entry) — one job per process, so a
         # plain instance attribute is safe.
         self.persona_name = persona_name or config.assistant_name()
-        # Ambient speaker gate: when set (dict {name: [emb]}), any utterance whose voice
-        # doesn't match an enrolled speaker is dropped (empty transcript) BEFORE Whisper,
-        # so only enrolled people can wake or talk to the agent. None = no gate.
-        self._spk_sigs = None
-        self._spk_threshold = speaker_id.DEFAULT_THRESHOLD
 
     def set_persona(self, name: str):
         self.persona_name = name or config.assistant_name()
 
-    def set_speaker_gate(self, signatures, threshold: float = None):
-        self._spk_sigs = signatures or None
-        self._spk_threshold = (speaker_id.DEFAULT_THRESHOLD
-                               if threshold is None else threshold)
-
-    def _empty(self, language):
-        return stt.SpeechEvent(
-            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-            alternatives=[stt.SpeechData(text="", language=language or "en")],
-        )
-
     async def _recognize_impl(
         self, buffer, *, language=None, conn_options=None
     ):
-        frame = rtc.combine_audio_frames(buffer)
-        data = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
-
-        # downmix to mono if needed
-        if frame.num_channels > 1:
-            data = data.reshape(-1, frame.num_channels).mean(axis=1)
-
-        # whisper expects 16 kHz; WebRTC audio is usually 48 kHz -> resample
-        if frame.sample_rate != 16000:
-            n = int(len(data) * 16000 / frame.sample_rate)
-            data = np.interp(
-                np.linspace(0, len(data), n, endpoint=False),
-                np.arange(len(data)), data,
-            ).astype(np.float32)
-
-        # energy gate: if the whole segment is quiet, it's noise/silence -> no transcript
-        if len(data) == 0 or float(np.sqrt(np.mean(data ** 2))) < _ENERGY_GATE:
+        data = await self._audio(buffer)
+        if data is None:
             return self._empty(language)
-
-        # speaker gate (ambient): drop utterances from non-enrolled voices BEFORE Whisper
-        # (saves the transcription too). Runs off the loop; embed is ~tens of ms.
-        if self._spk_sigs:
-            try:
-                import speaker_id
-                # verify_and_adapt: on a high-confidence match it folds this utterance into
-                # the speaker's profile (mutates self._spk_sigs in place) so the gate adapts
-                # to the room/mic/distance over the session -> robust from one enrollment.
-                name, sim = await asyncio.to_thread(
-                    speaker_id.verify_and_adapt, data, self._spk_sigs, self._spk_threshold)
-                if name is None:
-                    _stt_log.info("STT-DROP speaker not enrolled (sim=%.2f)", sim)
-                    return self._empty(language)
-                _stt_log.info("STT-PASS speaker=%s (sim=%.2f)", name, sim)
-            except Exception:
-                pass  # verification failure must not block transcription
 
         import mlx_whisper  # lazy: Apple-Silicon only; Linux uses FasterWhisperSTT instead
         result = mlx_whisper.transcribe(
@@ -202,8 +180,6 @@ class FasterWhisperSTT(LocalWhisperSTT):
         stt.STT.__init__(self, capabilities=stt.STTCapabilities(
             streaming=False, interim_results=False))
         self.persona_name = persona_name or config.assistant_name()
-        self._spk_sigs = None
-        self._spk_threshold = speaker_id.DEFAULT_THRESHOLD
 
         from faster_whisper import WhisperModel
         dev = (device or os.environ.get("FASTER_WHISPER_DEVICE", "").strip()
@@ -217,21 +193,9 @@ class FasterWhisperSTT(LocalWhisperSTT):
         _stt_log.info("faster-whisper ready: model=%s device=%s compute=%s", name, dev, comp)
 
     async def _recognize_impl(self, buffer, *, language=None, conn_options=None):
-        data = _prep_audio(buffer)          # mono/16k downmix + energy gate (returns None if quiet)
+        data = await self._audio(buffer)
         if data is None:
             return self._empty(language)
-
-        # ambient speaker gate: drop non-enrolled voices BEFORE transcription (same as MLX path)
-        if self._spk_sigs:
-            try:
-                name, sim = await asyncio.to_thread(
-                    speaker_id.verify_and_adapt, data, self._spk_sigs, self._spk_threshold)
-                if name is None:
-                    _stt_log.info("STT-DROP speaker not enrolled (sim=%.2f)", sim)
-                    return self._empty(language)
-                _stt_log.info("STT-PASS speaker=%s (sim=%.2f)", name, sim)
-            except Exception:
-                pass
 
         # faster-whisper is blocking (CPU or CUDA) and, unlike MLX, has no event-loop-thread
         # constraint — run it in a worker thread so the audio loop stays responsive.
@@ -405,7 +369,7 @@ class _ParakeetBiaser:
         return _tk.decode(toks, m.vocabulary).strip()
 
 
-class LocalParakeetSTT(stt.STT):
+class LocalParakeetSTT(_LocalSTT):
     """NVIDIA Parakeet-TDT-0.6b-v3 via parakeet-mlx (Apple Silicon MLX). Much lighter/faster
     than whisper-large-v3-turbo (sub-100ms) with lower WER, and — the point here — far less
     Metal-GPU contention with the LLM during a live turn. Made-up names (wake word etc.) are
@@ -430,8 +394,6 @@ class LocalParakeetSTT(stt.STT):
             except Exception:
                 _stt_log.exception("parakeet biaser init failed; unbiased decode")
         self.persona_name = persona_name or config.assistant_name()
-        self._spk_sigs = None
-        self._spk_threshold = speaker_id.DEFAULT_THRESHOLD
         try:                                    # warm the compute graph
             self._transcribe(np.zeros(16000, dtype=np.float32))
         except Exception:
@@ -439,17 +401,6 @@ class LocalParakeetSTT(stt.STT):
 
     def set_persona(self, name: str):
         self.persona_name = name or config.assistant_name()
-
-    def set_speaker_gate(self, signatures, threshold: float = None):
-        self._spk_sigs = signatures or None
-        self._spk_threshold = (speaker_id.DEFAULT_THRESHOLD
-                               if threshold is None else threshold)
-
-    def _empty(self, language):
-        return stt.SpeechEvent(
-            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-            alternatives=[stt.SpeechData(text="", language=language or "en")],
-        )
 
     def _transcribe(self, data) -> str:
         import mlx.core as mx
@@ -460,20 +411,10 @@ class LocalParakeetSTT(stt.STT):
         return self._model.generate(mel)[0].text
 
     async def _recognize_impl(self, buffer, *, language=None, conn_options=None):
-        data = _prep_audio(buffer)
+        data = await self._audio(buffer)
         if data is None:
             return self._empty(language)
-        # speaker gate (ambient): drop non-enrolled voices BEFORE transcription
-        if self._spk_sigs:
-            try:
-                name, sim = await asyncio.to_thread(
-                    speaker_id.verify_and_adapt, data, self._spk_sigs, self._spk_threshold)
-                if name is None:
-                    _stt_log.info("STT-DROP speaker not enrolled (sim=%.2f)", sim)
-                    return self._empty(language)
-                _stt_log.info("STT-PASS speaker=%s (sim=%.2f)", name, sim)
-            except Exception:
-                pass
+
         # MLX GPU streams are thread-local: run inference DIRECTLY on the event-loop thread
         # (where the model was warmed), like LocalWhisperSTT. A to_thread worker has no gpu
         # stream -> "no Stream(gpu, 0) in current thread". ~190ms blocking, same as Whisper.
@@ -585,9 +526,9 @@ def _biased_decode_greedy_factory(root, boost, min_prob):
     return decode_greedy
 
 
-class LocalStreamingParakeetSTT(stt.STT):
+class LocalStreamingParakeetSTT(_LocalSTT):
     """Streaming dual-decoder Parakeet-TDT. See module comment above. Drop-in for LocalParakeetSTT
-    (same set_persona/set_speaker_gate); STT_ENGINE=parakeet-stream selects it in agent.py."""
+    (same persona and ambient settings); STT_ENGINE=parakeet-stream selects it in agent.py."""
 
     def __init__(self, *, model: str = "mlx-community/parakeet-tdt-0.6b-v3", persona_name=None):
         super().__init__(capabilities=stt.STTCapabilities(streaming=True, interim_results=True))
@@ -607,8 +548,6 @@ class LocalStreamingParakeetSTT(stt.STT):
             except Exception:
                 _stt_log.exception("parakeet streaming biaser init failed; unbiased")
         self.persona_name = persona_name or config.assistant_name()
-        self._spk_sigs = None
-        self._spk_threshold = speaker_id.DEFAULT_THRESHOLD
         try:                                    # warm batch + streaming compute graphs
             self._batch_final(np.zeros(16000, dtype=np.float32))
             if _STREAM_INTERIM:
@@ -621,10 +560,6 @@ class LocalStreamingParakeetSTT(stt.STT):
     def set_persona(self, name):
         self.persona_name = name or config.assistant_name()
 
-    def set_speaker_gate(self, signatures, threshold=None):
-        self._spk_sigs = signatures or None
-        self._spk_threshold = (speaker_id.DEFAULT_THRESHOLD if threshold is None else threshold)
-
     def _batch_final(self, data) -> str:
         import mlx.core as mx
         import parakeet_mlx.audio as _pa
@@ -635,8 +570,10 @@ class LocalStreamingParakeetSTT(stt.STT):
 
     async def _recognize_impl(self, buffer, *, language=None, conn_options=None):
         # batch fallback (recognize() called directly, e.g. outside the streaming path)
-        data = _prep_audio(buffer)
-        text = "" if data is None else (self._batch_final(data) or "").strip()
+        data = await self._audio(buffer)
+        if data is None:
+            return self._empty(language)
+        text = (self._batch_final(data) or "").strip()
         if self.persona_name.lower() == "kronik":
             text = _fix_wake_word(text)
         if _looks_hallucinated(text):
@@ -673,7 +610,8 @@ class _ParakeetRecognizeStream(stt.RecognizeStream):
         import mlx.core as mx
         p = self._p
         s = None
-        if _STREAM_INTERIM:
+        # Ambient transcripts may only leave the recognizer after verification.
+        if _STREAM_INTERIM and not p.ambient:
             s = p._model.transcribe_stream(context_size=_STREAM_CTX, depth=_STREAM_DEPTH)
             s.__enter__()
         seg = []            # full speech segment -> batch final
@@ -707,7 +645,7 @@ class _ParakeetRecognizeStream(stt.RecognizeStream):
                         had_speech = True; sil = 0.0; previewed = False
                     else:
                         sil += dur
-                    if _STREAM_INTERIM and had_speech:
+                    if s is not None and had_speech:
                         pending.append(x)
                         if sum(len(pp) for pp in pending) >= _STREAM_FEED:
                             s.add_audio(mx.array(np.concatenate(pending))); pending.clear()
@@ -724,17 +662,8 @@ class _ParakeetRecognizeStream(stt.RecognizeStream):
                     self._emit(stt.SpeechEventType.PREFLIGHT_TRANSCRIPT, last_interim)
                 # end-of-turn -> authoritative batch FINAL (also on flush for short utterances)
                 if had_speech and (flush or sil >= _STREAM_FINAL_SIL):
-                    text = self._final_text(np.concatenate(seg))
-                    if text and p._spk_sigs:          # ambient speaker gate
-                        try:
-                            name, _ = await asyncio.to_thread(
-                                speaker_id.verify_and_adapt, np.concatenate(seg),
-                                p._spk_sigs, p._spk_threshold)
-                            if name is None:
-                                _stt_log.info("STT-DROP speaker not enrolled")
-                                text = ""
-                        except Exception:
-                            pass
+                    audio = np.concatenate(seg)
+                    text = self._final_text(audio) if await p._allowed(audio) else ""
                     self._emit(stt.SpeechEventType.FINAL_TRANSCRIPT, text)
                     seg = []; pending.clear(); had_speech = False; sil = 0.0
                     previewed = False; last_interim = ""
@@ -754,7 +683,7 @@ class _ParakeetRecognizeStream(stt.RecognizeStream):
                     pass
 
 
-class LocalQwenASR(stt.STT):
+class LocalQwenASR(_LocalSTT):
     """Qwen3-ASR-1.7B via the pure-MLX port. ~2.4x faster than whisper-large-v3-turbo
     (~170ms vs ~407ms per utterance) at comparable accuracy. Non-streaming, like the
     Whisper wrapper. The port has no wake-word biasing, so we fix "Chronic"->"Kronik"
@@ -772,14 +701,8 @@ class LocalQwenASR(stt.STT):
         except Exception:
             pass
 
-    def _empty(self, language):
-        return stt.SpeechEvent(
-            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-            alternatives=[stt.SpeechData(text="", language=language or "en")],
-        )
-
     async def _recognize_impl(self, buffer, *, language=None, conn_options=None):
-        data = _prep_audio(buffer)
+        data = await self._audio(buffer)
         if data is None:
             return self._empty(language)
 

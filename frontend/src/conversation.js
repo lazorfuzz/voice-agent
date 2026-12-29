@@ -5,9 +5,11 @@ const labels = {
   roomba_status: 'Checking the vacuum', control_roomba: 'Contacting the vacuum',
   control_tv: 'Connecting to the TV', play_on_tv: 'Finding something to play',
   run_agent: 'Starting a background task', get_session_status: 'Checking task progress',
+  list_sessions: 'Checking tasks', delete_session: 'Removing the task',
   thermostat_status: 'Checking the thermostat', set_thermostat_temperature: 'Adjusting temperature',
   set_thermostat_mode: 'Setting thermostat mode', create_automation: 'Scheduling',
   list_automations: 'Checking routines', modify_automation: 'Updating the routine',
+  delete_automation: 'Removing the routine',
 }
 
 export function activityLabel(name) {
@@ -22,6 +24,7 @@ export function historyFor(messages, text) {
   const failed = new Set(messages.filter(m => m.error).map(m => m.requestId))
   const history = messages
     .filter(m => m.final && !m.error && !failed.has(m.id) && m.text.trim())
+    .slice(-23) // The server uses 24 messages including the new one.
     .map(m => ({ role: m.isAgent ? 'assistant' : 'user', content: m.text }))
   return [...history, { role: 'user', content: text }]
 }

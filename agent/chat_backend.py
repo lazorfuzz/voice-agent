@@ -53,6 +53,7 @@ LLM_KEY = os.environ.get("OPENAI_API_KEY", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "mlx-community/Qwen3.6-35B-A3B-4bit")
 
 MAX_TOOL_ITERS = 6
+_FEED = ("feed_cat", None)  # one dispense per chat turn, regardless of retries
 
 
 def _recent_turns(messages, turns: int = 6, per: int = 240, total: int = 1500) -> str:
@@ -270,20 +271,19 @@ def _strip_unbacked_promises(msgs, keep_recent=_KEEP_RECENT_PROMISES):
 def _norm_txt(s: str) -> str:
     """Comparison key for 'is this the same message': alphanumerics only, so a stray
     decoder byte or changed punctuation cannot disguise a verbatim repeat."""
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())[:300]
+    return "".join(c for c in (s or "").casefold() if c.isalnum())
 
 
-def _no_answer_text(turn_tools) -> str:
-    """User-facing text for a turn that produced no reply.
-
-    Never send a content-free token like "…". To the user that is indistinguishable from
-    being ignored, it gives them nothing to act on, and it hides the fact that tools may
-    have run — the work happened, only the sentence describing it was lost. Name what ran
-    and tell them how to get it."""
-    if turn_tools:
-        ran = ", ".join(sorted(set(turn_tools)))
-        return (f"I did the lookup ({ran}) but couldn't put the answer together. "
-                f"Ask me again and I'll report what came back.")
+def _no_answer_text(executed) -> str:
+    """A missing summary must never invite the user to repeat a device action."""
+    if executed:
+        # The feeder reports confirmation, rejection or uncertainty in plain
+        # language. Other tool results can contain raw API data.
+        feed = executed.get(_FEED)
+        if feed and len(executed) == 1:
+            return feed
+        warning = "I lost the summary. Check the result before repeating this request."
+        return f"{feed} {warning}" if feed else warning
     return "I couldn't put a reply together for that one — ask me again?"
 
 
@@ -372,6 +372,11 @@ def run_chat(client_messages, persona=None, origin=""):
     """Generator of SSE event dicts for one text-chat turn. `persona` selects the
     personality (kronik/consuela) — same tools, different voice/style."""
     try:
+        # A blank or truncated final turn must never replay an older command.
+        latest = client_messages[-1] if client_messages else {}
+        if latest.get("role") != "user" or not (latest.get("content") or "").strip():
+            yield {"type": "error", "message": "empty message"}
+            return
         system = personas.build_text_instructions(
             personas.resolve(persona), config.enabled_integrations())
         messages = [{"role": "system", "content": system}]
@@ -380,22 +385,14 @@ def run_chat(client_messages, persona=None, origin=""):
             content = (m.get("content") or "").strip()
             if role in ("user", "assistant") and content:
                 messages.append({"role": role, "content": content})
-        if len(messages) < 2:
-            yield {"type": "error", "message": "empty message"}
-            return
         messages = messages[:1] + _strip_unbacked_promises(messages[1:])   # keep the system seed
-        # Replies we have ALREADY sent in this conversation. A new answer that reproduces an
-        # earlier one word-for-word is never a real answer to a new question — it is the
-        # model copying its own last turn instead of composing. Observed in the wild: the
-        # same "taiwan-trip-planning done, no output" sentence returned to three different
-        # questions, about a session that had been deleted, reproduced down to the decoder's
-        # stray leading byte. Short replies are exempt because "OK"/"Goodnight" legitimately
-        # repeat; only substantive text is suspicious.
+        # Catch replies copied from an old turn without a fresh lookup.
+        # Short answers like "OK" or "Goodnight" legitimately repeat.
         prior_replies = {_norm_txt(m["content"]) for m in messages
                          if m["role"] == "assistant" and len(m["content"]) >= 25}
 
         # frequent-commands pills: this turn's user text + whether it actually ran tools
-        turn_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        turn_text = messages[-1]["content"]
         first_turn = sum(m["role"] == "user" for m in messages) == 1
         turn_tools = []
 
@@ -411,29 +408,30 @@ def run_chat(client_messages, persona=None, origin=""):
         corrected = False
 
         for _ in range(MAX_TOOL_ITERS):
-            msg = _llm(messages, with_tools=not force_text,
-                       tool_choice=("required" if nudged and not force_text
-                                    and not executed else None))
+            try:
+                msg = _llm(messages, with_tools=not force_text,
+                           tool_choice=("required" if nudged and not force_text
+                                        and not executed else None))
+            except Exception:
+                if _FEED not in executed:
+                    raise
+                msg = {"content": _no_answer_text(executed)}
             tcs = msg.get("tool_calls")
             if tcs and force_text:
-                # Tools were withheld and it STILL emitted a call: the model is stuck in a
-                # call loop. Answer with the executed result — that's the message meant for
-                # the user ("Bet — I put an agent on ...").
-                final = next(iter(executed.values()), "") or "Done."
-                for i, word in enumerate(final.split(" ")):
-                    yield {"type": "delta", "text": (word if i == 0 else " " + word)}
-                    time.sleep(0.012)
-                yield {"type": "done"}
-                return
-            if tcs:
+                msg = {"content": _no_answer_text(executed)}
+            elif tcs:
                 try:
                     batch = chat_validation.validate_batch(tcs, turn_text, _ALL_TOOLS,
                                                            first_turn=first_turn)
+                    portions = {a.get("portions", 2) for name, a in batch if name == "feed_cat"}
+                    if len(portions) > 1:
+                        raise ValueError("Use one feed_cat call for the requested total portions.")
                 except ValueError as exc:
                     # Never partially execute a malformed batch. Give the model one
                     # chance to fix it, without recording the rejected calls as real.
                     if corrected or executed:
-                        yield {"type": "delta", "text": "I couldn't verify that action, so I skipped it."}
+                        text = _no_answer_text(executed) if executed else "I couldn't verify that action, so I skipped it."
+                        yield {"type": "delta", "text": text}
                         yield {"type": "done"}
                         return
                     corrected = True
@@ -447,7 +445,7 @@ def run_chat(client_messages, persona=None, origin=""):
                 messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": tcs})
                 all_repeats = True
                 for tc, (name, args) in zip(tcs, batch):
-                    key = (name, json.dumps(args, sort_keys=True))
+                    key = _FEED if name == "feed_cat" else (name, json.dumps(args, sort_keys=True))
                     if key in executed:
                         result = executed[key]      # idempotent echo, no re-execution
                     else:
@@ -466,11 +464,14 @@ def run_chat(client_messages, persona=None, origin=""):
                     force_text = all_repeats
                     continue
             final = (msg.get("content") or "").strip()
-            # SELF-COPY: the reply reproduces one we already sent. Catch it before the
-            # promise check — a copied reply is not evidence of anything, and left alone it
-            # re-enters the thread and makes the next copy likelier still.
-            if (not repeated and len(final) >= 25
-                    and _norm_txt(final) in prior_replies):
+            # Keep the exact quantity or lost-confirmation warning. An LLM
+            # paraphrase must never turn an unconfirmed feed into a success.
+            if turn_tools == ["feed_cat"]:
+                final = executed[_FEED]
+            # A fresh result can legitimately match a previous one. Asking
+            # for another tool call here can dispatch the same job twice.
+            copied = not executed and len(final) >= 25 and _norm_txt(final) in prior_replies
+            if copied and not repeated:
                 repeated = True
                 messages.append({"role": "assistant", "content": final})
                 messages.append({"role": "user", "content":
@@ -497,14 +498,8 @@ def run_chat(client_messages, persona=None, origin=""):
                     "run_agent for research, or list_sessions/get_session_status for results "
                     "you already reported."})
                 continue
-            # LAST LINE OF DEFENCE: still a verbatim repeat after the one-shot retry above.
-            # Never ship it. Two harms: it re-enters the thread and makes the next copy more
-            # likely, and it tells the user something that is not an answer to what they
-            # asked — here the work HAD been dispatched, but the reply claimed a stale
-            # status about a deleted session, so the user reasonably concluded nothing ran.
-            if len(final) >= 25 and _norm_txt(final) in prior_replies:
-                final = ("On it — I've started that and I'll come back with the result."
-                         if turn_tools else _no_answer_text(turn_tools))
+            if copied:
+                final = _no_answer_text(executed)
             if not final:
                 # An empty completion is not an answer. The tool results are already in
                 # `messages`, so the model usually only needs to be asked to say them in
@@ -518,7 +513,7 @@ def run_chat(client_messages, persona=None, origin=""):
                                  .get("content") or "").strip()
                     except Exception:
                         final = ""
-                final = final or _no_answer_text(turn_tools)
+                final = final or _no_answer_text(executed)
             if turn_tools:  # tool-triggering turn completed -> count it for the pills
                 try:
                     commands_freq.record(turn_text, turn_tools)
@@ -533,7 +528,7 @@ def run_chat(client_messages, persona=None, origin=""):
         # Tool loop exhausted (MAX_TOOL_ITERS). Same rule as the empty-reply case: if tools
         # ran, the user should hear that rather than a generic "try rephrasing", which
         # wrongly implies their wording was the problem and that nothing happened.
-        yield {"type": "delta", "text": _no_answer_text(turn_tools)}
+        yield {"type": "delta", "text": _no_answer_text(executed)}
         yield {"type": "done"}
     except Exception as e:
         yield {"type": "error", "message": f"{type(e).__name__}: {e}"}
